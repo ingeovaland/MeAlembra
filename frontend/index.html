@@ -19,6 +19,7 @@
 
 <body>
 
+    <div id="toast-container" class="toast-container"></div>
     <div class="app-container">
 
         <!-- CABEÇALHO -->
@@ -61,26 +62,31 @@
 </header>
 
 
-        <!-- NAVEGAÇÃO -->
-        <nav class="navigation">
 
-            <button class="nav-button active">
+    <nav class="navigation">
+
+            <button class="nav-button active" data-section="tasks-section">
                 ☑ Tarefas
             </button>
 
-            <button class="nav-button">
+            <button class="nav-button" data-section="calendar-section">
                 ▦ Calendário
             </button>
 
-            <button class="nav-button">
+            <button class="nav-button" data-section="regular-tasks-section">
+                ↻ Regulares
+            </button>
+
+            <button class="nav-button" data-section="completed-section">
                 ✓ Concluídas
             </button>
 
-            <button class="nav-button">
+            <button class="nav-button" data-section="statistics-section">
                 ▥ Estatísticas
             </button>
 
-        </nav>
+    </nav>
+
 
         <!-- CONTEÚDO PRINCIPAL -->
         <main>
@@ -189,6 +195,58 @@
                 </div>
 
             </section>
+
+
+            <!-- TAREFAS REGULARES -->
+            <section id="regular-tasks-section"
+                    class="regular-tasks-section hidden">
+
+                <div class="section-heading">
+                    <h2>↻ As minhas tarefas regulares</h2>
+
+                    <p>
+                        Tarefas que você costuma ter.
+                    </p>
+                </div>
+
+            <!-- CALENDÁRIO -->
+            <section id="calendar-section" class="tasks-section hidden">
+
+                <h2>▦ O meu calendário</h2>
+
+                <p class="empty-message">
+                    Aqui poderá visualizar as tarefas
+                    organizadas por data. Em breve! ♡
+                </p>
+
+            </section>
+
+
+            <!-- ESTATÍSTICAS -->
+            <section id="statistics-section" class="tasks-section hidden">
+
+                <h2>▥ As minhas estatísticas</h2>
+
+                <p class="empty-message">
+                    Aqui poderá acompanhar a sua evolução
+                    e produtividade. Em breve! ♡
+                </p>
+
+            </section>
+
+                <div id="regular-tasks-container"
+                    class="tasks-container">
+
+                    <p class="empty-message">
+                        Ainda não tem tarefas regulares.
+                        Quando você criar a mesma tarefa por 3 vezes,
+                        nós sugerimos ela aqui! ♡
+                    </p>
+
+                </div>
+
+            </section>
+
 
         </main>
 

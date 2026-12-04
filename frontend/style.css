@@ -1,14 +1,13 @@
 
-/* =================================
-   TEMA BEGE - TEMA PADRÃO
-================================= */
+/* TEMA BEGE:
+ O nosso tema padrão */
 
 :root,
 [data-theme="beige"] {
     --background: #FFF7ED;
     --surface: #FFFFFF;
     --primary: #D99A8C;
-    --primary-hover: #C98275;
+    --primary-hover: #a8786f;
     --secondary: #F5E5D5;
     --text: #604B43;
     --text-light: #927C70;
@@ -17,9 +16,8 @@
     --border: #EBDDCF;
 }
 
-/* =================================
-   TEMA ROSA
-================================= */
+/* TEMA ROSA */
+
 
 [data-theme="pink"] {
     --background: #F9EBED;
@@ -34,9 +32,7 @@
     --border: #EBD2D8;
 }
 
-/* =================================
-   TEMA AZUL
-================================= */
+/* TEMA AZUL  */
 
 [data-theme="blue"] {
     --background: #EDF3FA;
@@ -51,9 +47,7 @@
     --border: #D5E2EF;
 }
 
-/* =================================
-   TEMA CINZA
-================================= */
+/* TEMA CINZA */
 
 [data-theme="gray"] {
     --background: #F0F0EE;
@@ -70,9 +64,7 @@
 
 
 
-/* =================================
-   CONFIGURAÇÕES GERAIS
-================================= */
+/*CONFIGURAÇÕES GERAIS*/
 
 * {
     margin: 0;
@@ -107,9 +99,7 @@ button {
     padding: 25px;
 }
 
-/* =================================
-   CABEÇALHO
-================================= */
+/*CABEÇALHO*/
 
 .header {
     display: flex;
@@ -177,9 +167,7 @@ button {
     box-shadow: 0 3px 10px rgba(0,0,0,0.05);
 }
 
-/* =================================
-   NAVEGAÇÃO
-================================= */
+/*NAVEGAÇÃO */
 
 .navigation {
     display: flex;
@@ -208,9 +196,7 @@ button {
     color: var(--text);
 }
 
-/* =================================
-   BOAS-VINDAS
-================================= */
+/*BOAS-VINDAS*/
 
 .welcome-section {
     display: flex;
@@ -239,9 +225,7 @@ button {
     font-size: 14px;
 }
 
-/* =================================
-   PERSONALIZAÇÃO DE TEMAS
-================================= */
+/*PERSONALIZAÇÃO DE TEMAS */
 
 .theme-settings {
     display: flex;
@@ -262,9 +246,7 @@ button {
     outline: none;
 }
 
-/* =================================
-   BOTÃO CRIAR TAREFA
-================================= */
+/* BOTÃO CRIAR TAREFA*/
 
 .create-section {
     display: flex;
@@ -288,9 +270,7 @@ button {
     transform: translateY(-3px);
 }
 
-/* =================================
-   FORMULÁRIO
-================================= */
+/*FORMULÁRIO */
 
 .task-form-section {
     max-width: 600px;
@@ -358,9 +338,7 @@ button {
     color: white;
 }
 
-/* =================================
-   TAREFAS
-================================= */
+/* TAREFAS */
 
 .tasks-section,
 .completed-section {
@@ -433,9 +411,7 @@ button {
     background: var(--secondary);
 }
 
-/* =================================
-   TAREFAS CONCLUÍDAS
-================================= */
+/*  TAREFAS CONCLUÍDAS*/
 
 .completed-section {
     background: var(--completed);
@@ -451,9 +427,7 @@ button {
     opacity: 0.65;
 }
 
-/* =================================
-   ELEMENTOS AUXILIARES
-================================= */
+/*ELEMENTOS AUXILIARES*/
 
 .hidden {
     display: none;
@@ -473,9 +447,9 @@ button {
     font-size: 13px;
 }
 
-/* =================================
-   RESPONSIVIDADE - IPHONE
-================================= */
+/*
+RESPONSIVIDADE - IPHONE
+ */
 
 @media (max-width: 700px) {
 
@@ -595,4 +569,85 @@ button {
     border-radius: 50%;
     background: #E58A8A;
     border: 2px solid var(--surface);
+}
+
+
+/* TAREFAS REGULARES */
+
+.regular-tasks-section {
+    padding: 25px;
+    margin: 25px 0;
+    border-radius: 25px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.03);
+}
+
+.section-heading {
+    margin-bottom: 22px;
+}
+
+.section-heading h2 {
+    font-size: 22px;
+    margin-bottom: 8px;
+}
+
+.section-heading p {
+    color: var(--text-light);
+    font-size: 14px;
+}
+
+
+/* NOTIFICAÇÕES TOAST */
+
+.toast-container {
+    position: fixed;
+    top: 25px;
+    right: 25px;
+    z-index: 1000;
+
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.toast {
+    min-width: 280px;
+    max-width: 350px;
+    padding: 16px 20px;
+
+    background-color: var(--completed);
+    color: var(--text);
+
+    border: 1px solid var(--border);
+    border-radius: 16px;
+
+    box-shadow: 0 5px 20px rgba(0, 0, 0, 0.08);
+
+    display: flex;
+    align-items: center;
+    gap: 12px;
+
+    animation: toastAppear 0.4s ease forwards;
+}
+
+.toast-icon {
+    font-size: 22px;
+}
+
+.toast-message {
+    font-size: 14px;
+    font-weight: 500;
+}
+
+@keyframes toastAppear {
+    from {
+        opacity: 0;
+        transform: translateX(30px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
 }
