@@ -1,573 +1,307 @@
+"""SQLite persistence for MeAlembra."""
+
 from datetime import datetime, timedelta
+from contextlib import contextmanager
+import os
 from pathlib import Path
 import sqlite3
-# Caminho da base de dados
-DATABASE_PATH = Path(__file__).resolve().parent / "assistant.db"
+
+DATABASE_PATH = Path(os.getenv("MEALEMBRA_DB_PATH", Path(__file__).resolve().parent / "assistant.db"))
 
 
-# Criar a tabela de anotações
+@contextmanager
+def connect():
+    connection = sqlite3.connect(DATABASE_PATH, timeout=10)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
+
+
 def init_db():
+    with connect() as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS reminders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                description TEXT,
+                reminder_datetime TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                recurrence_type TEXT NOT NULL DEFAULT 'none',
+                recurrence_interval INTEGER NOT NULL DEFAULT 1,
+                recurrence_end TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                reminder_id INTEGER NOT NULL,
+                notification_type TEXT NOT NULL DEFAULT 'interval',
+                interval_minutes INTEGER NOT NULL DEFAULT 15,
+                scheduled_time TEXT,
+                next_send_at TEXT NOT NULL,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                FOREIGN KEY (reminder_id) REFERENCES reminders(id) ON DELETE CASCADE
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS notification_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                notification_id INTEGER NOT NULL,
+                reminder_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (notification_id) REFERENCES notifications(id) ON DELETE CASCADE,
+                FOREIGN KEY (reminder_id) REFERENCES reminders(id) ON DELETE CASCADE
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS push_subscriptions (
+                endpoint TEXT PRIMARY KEY,
+                subscription_json TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
 
-    connection = sqlite3.connect(DATABASE_PATH)
+        # Upgrade databases created by earlier project versions without losing data.
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(notifications)")}
+        additions = {
+            "notification_type": "TEXT NOT NULL DEFAULT 'interval'",
+            "interval_minutes": "INTEGER NOT NULL DEFAULT 15",
+            "scheduled_time": "TEXT",
+            "next_send_at": "TEXT",
+            "is_active": "INTEGER NOT NULL DEFAULT 1",
+        }
+        for name, declaration in additions.items():
+            if name not in columns:
+                connection.execute(f"ALTER TABLE notifications ADD COLUMN {name} {declaration}")
+        if "minutes_before" in columns:
+            connection.execute("UPDATE notifications SET interval_minutes = CASE WHEN minutes_before > 0 THEN minutes_before ELSE 15 END")
+        connection.execute("""
+            UPDATE notifications
+            SET next_send_at = COALESCE(
+                next_send_at,
+                (SELECT reminder_datetime FROM reminders WHERE reminders.id = notifications.reminder_id),
+                CURRENT_TIMESTAMP
+            )
+        """)
 
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS notes (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            content TEXT NOT NULL
-        )
-    """)
 
-    connection.commit()
-    connection.close()
+def _dicts(rows):
+    return [dict(row) for row in rows]
 
 
 def get_all_notes():
-    connection = sqlite3.connect(DATABASE_PATH)
-    connection.row_factory = sqlite3.Row
-
-    cursor = connection.cursor()
-
-    cursor.execute("SELECT * FROM notes")
-
-    notes = cursor.fetchall()
-
-    connection.close()
-
-    return [dict(note) for note in notes]
-
+    with connect() as connection:
+        return _dicts(connection.execute("SELECT * FROM notes ORDER BY id DESC").fetchall())
 
 
 def create_note(title, content):
-    connection = sqlite3.connect(DATABASE_PATH)
-    cursor = connection.cursor()
-
-    cursor.execute(
-        "INSERT INTO notes (title, content) VALUES (?, ?)",
-        (title, content)
-    )
-
-    connection.commit()
-
-    note_id = cursor.lastrowid
-
-    connection.close()
-
-    return {
-        "id": note_id,
-        "title": title,
-        "content": content
-    }
+    with connect() as connection:
+        cursor = connection.execute("INSERT INTO notes (title, content) VALUES (?, ?)", (title, content))
+        return {"id": cursor.lastrowid, "title": title, "content": content}
 
 
 def update_note(note_id, title, content):
-    connection = sqlite3.connect(DATABASE_PATH)
-    cursor = connection.cursor()
-
-    cursor.execute(
-        "UPDATE notes SET title = ?, content = ? WHERE id = ?",
-        (title, content, note_id)
-    )
-
-    connection.commit()
-
-    rows_updated = cursor.rowcount
-
-    connection.close()
-
-    return rows_updated
-
-
-def init_reminders_table():
-    connection = sqlite3.connect(DATABASE_PATH)
-
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS reminders (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            description TEXT,
-            reminder_datetime TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'pending',
-            recurrence_type TEXT NOT NULL DEFAULT 'none',
-            recurrence_interval INTEGER DEFAULT 1,
-            recurrence_end TEXT,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-
-    connection.commit()
-    connection.close()
-
-def init_notifications_table():
-    connection = sqlite3.connect(DATABASE_PATH)
-
-    connection.execute("PRAGMA foreign_keys = ON")
-
-    connection.execute("""
-        CREATE TABLE IF NOT EXISTS notifications (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            reminder_id INTEGER NOT NULL,
-            minutes_before INTEGER NOT NULL DEFAULT 0,
-            is_active INTEGER NOT NULL DEFAULT 1,
-
-            FOREIGN KEY (reminder_id)
-            REFERENCES reminders(id)
-            ON DELETE CASCADE
-        )
-    """)
-
-    connection.commit()
-    connection.close()
-
-
-def create_reminder(title, description, reminder_datetime,
-                    recurrence_type, recurrence_interval,
-                    recurrence_end):
-
-    connection = sqlite3.connect(DATABASE_PATH)
-    cursor = connection.cursor()
-
-    cursor.execute("""
-        INSERT INTO reminders (
-            title,
-            description,
-            reminder_datetime,
-            recurrence_type,
-            recurrence_interval,
-            recurrence_end
-        )
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, (
-        title,
-        description,
-        reminder_datetime,
-        recurrence_type,
-        recurrence_interval,
-        recurrence_end
-    ))
-
-    connection.commit()
-
-    reminder_id = cursor.lastrowid
-
-    connection.close()
-
-    return reminder_id
+    with connect() as connection:
+        return connection.execute("UPDATE notes SET title = ?, content = ? WHERE id = ?", (title, content, note_id)).rowcount
 
 
 def delete_note(note_id):
-    connection = sqlite3.connect(DATABASE_PATH)
-    cursor = connection.cursor()
-
-    cursor.execute(
-        "DELETE FROM notes WHERE id = ?",
-        (note_id,)
-    )
-
-    connection.commit()
-
-    rows_deleted = cursor.rowcount
-
-    connection.close()
-
-    return rows_deleted
+    with connect() as connection:
+        return connection.execute("DELETE FROM notes WHERE id = ?", (note_id,)).rowcount
 
 
-#funcao de cosnultar os lemvretes
+def create_reminder(title, description, reminder_datetime, recurrence_type="none", recurrence_interval=1, recurrence_end=None):
+    with connect() as connection:
+        cursor = connection.execute("""
+            INSERT INTO reminders (title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end))
+        return cursor.lastrowid
+
+
 def get_all_reminders():
-    connection = sqlite3.connect(DATABASE_PATH)
-    connection.row_factory = sqlite3.Row
-
-    cursor = connection.cursor()
-
-    cursor.execute("SELECT * FROM reminders ORDER BY reminder_datetime ASC")
-
-    reminders = cursor.fetchall()
-
-    connection.close()
-
-    return [dict(reminder) for reminder in reminders]
-
-
-def update_reminder(
-    reminder_id,
-    title,
-    description,
-    reminder_datetime,
-    recurrence_type,
-    recurrence_interval,
-    recurrence_end
-):
-    connection = sqlite3.connect(DATABASE_PATH)
-    cursor = connection.cursor()
-
-    cursor.execute("""
-        UPDATE reminders
-        SET title = ?,
-            description = ?,
-            reminder_datetime = ?,
-            recurrence_type = ?,
-            recurrence_interval = ?,
-            recurrence_end = ?
-        WHERE id = ?
-    """, (
-        title,
-        description,
-        reminder_datetime,
-        recurrence_type,
-        recurrence_interval,
-        recurrence_end,
-        reminder_id
-    ))
-
-    connection.commit()
-
-    rows_updated = cursor.rowcount
-
-    connection.close()
-
-    return rows_updated
-
-
-def reschedule_reminder(reminder_id, new_datetime):
-    connection = sqlite3.connect(DATABASE_PATH)
-    cursor = connection.cursor()
-
-    cursor.execute("""
-        UPDATE reminders
-        SET reminder_datetime = ?,
-            status = 'pending'
-        WHERE id = ?
-    """, (new_datetime, reminder_id))
-
-    connection.commit()
-
-    rows_updated = cursor.rowcount
-
-    connection.close()
-
-    return rows_updated
-
-def complete_reminder(reminder_id):
-    connection = sqlite3.connect(DATABASE_PATH)
-    cursor = connection.cursor()
-
-    # Marcar o lembrete como concluído
-    cursor.execute("""
-        UPDATE reminders
-        SET status = 'completed'
-        WHERE id = ?
-    """, (reminder_id,))
-
-    rows_updated = cursor.rowcount
-
-    # Se o lembrete existir, desativar as notificações
-    if rows_updated > 0:
-        cursor.execute("""
-            UPDATE notifications
-            SET is_active = 0
-            WHERE reminder_id = ?
-        """, (reminder_id,))
-
-    connection.commit()
-    connection.close()
-
-    return rows_updated
-
-
-# para o user conseguir apagar permanentemente uma note
-def delete_reminder(reminder_id):
-    connection = sqlite3.connect(DATABASE_PATH)
-    cursor = connection.cursor()
-
-    cursor.execute(
-        "DELETE FROM reminders WHERE id = ?",
-        (reminder_id,)
-    )
-
-    connection.commit()
-
-    rows_deleted = cursor.rowcount
-
-    connection.close()
-
-    return rows_deleted
-
-
-
-def create_notification(
-    reminder_id,
-    reminder_datetime,
-    interval_minutes=15
-):
-    connection = sqlite3.connect(DATABASE_PATH)
-    connection.execute("PRAGMA foreign_keys = ON")
-
-    cursor = connection.cursor()
-
-    cursor.execute("""
-        INSERT INTO notifications (
-            reminder_id,
-            interval_minutes,
-            next_send_at
-        )
-        VALUES (?, ?, ?)
-    """, (
-        reminder_id,
-        interval_minutes,
-        reminder_datetime
-    ))
-
-    connection.commit()
-
-    notification_id = cursor.lastrowid
-
-    connection.close()
-
-    return notification_id
-
-def calculate_first_send_at(
-    reminder_datetime,
-    notification_type,
-    scheduled_time
-):
-    reminder_date = datetime.fromisoformat(reminder_datetime)
-
-    # Notificação por intervalo:
-    # A primeira notificação acontece na data do lembrete.
-    if notification_type == "interval":
-        return reminder_date.isoformat()
-
-    # Notificação por horário específico:
-    if notification_type == "specific_time":
-
-        notification_time = datetime.strptime(
-            scheduled_time,
-            "%H:%M"
-        ).time()
-
-        next_notification = datetime.combine(
-            reminder_date.date(),
-            notification_time,
-            tzinfo=reminder_date.tzinfo
-        )
-
-        # Se o horário escolhido já passou,
-        # a próxima notificação será no dia seguinte.
-        if next_notification < reminder_date:
-            next_notification += timedelta(days=1)
-
-        return next_notification.isoformat()
-
-    return None
-
-def get_notifications_by_reminder(reminder_id):
-    connection = sqlite3.connect(DATABASE_PATH)
-    connection.row_factory = sqlite3.Row
-
-    cursor = connection.cursor()
-
-    # Verificar se o lembrete existe
-    cursor.execute(
-        "SELECT id FROM reminders WHERE id = ?",
-        (reminder_id,)
-    )
-
-    reminder = cursor.fetchone()
-
-    if reminder is None:
-        connection.close()
-        return None
-
-    # Consultar as notificações do lembrete
-    cursor.execute(
-        "SELECT * FROM notifications WHERE reminder_id = ?",
-        (reminder_id,)
-    )
-
-    notifications = cursor.fetchall()
-
-    connection.close()
-
-    return [dict(notification) for notification in notifications]
-
-
-
-def toggle_notification(notification_id, is_active):
-    connection = sqlite3.connect(DATABASE_PATH)
-    cursor = connection.cursor()
-
-    cursor.execute("""
-        UPDATE notifications
-        SET is_active = ?
-        WHERE id = ?
-    """, (is_active, notification_id))
-
-    connection.commit()
-
-    rows_updated = cursor.rowcount
-
-    connection.close()
-
-    return rows_updated
-
-def delete_notification(notification_id):
-    connection = sqlite3.connect(DATABASE_PATH)
-    cursor = connection.cursor()
-
-    cursor.execute(
-        "DELETE FROM notifications WHERE id = ?",
-        (notification_id,)
-    )
-
-    connection.commit()
-
-    rows_deleted = cursor.rowcount
-
-    connection.close()
-
-    return rows_deleted
+    with connect() as connection:
+        return _dicts(connection.execute("SELECT * FROM reminders ORDER BY reminder_datetime ASC").fetchall())
 
 
 def get_reminder_by_id(reminder_id):
-    connection = sqlite3.connect(DATABASE_PATH)
-    connection.row_factory = sqlite3.Row
+    with connect() as connection:
+        row = connection.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+        return dict(row) if row else None
 
-    cursor = connection.cursor()
 
-    cursor.execute(
-        "SELECT * FROM reminders WHERE id = ?",
-        (reminder_id,)
-    )
+def update_reminder(reminder_id, title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end):
+    with connect() as connection:
+        rows_updated = connection.execute("""
+            UPDATE reminders SET title = ?, description = ?, reminder_datetime = ?,
+                recurrence_type = ?, recurrence_interval = ?, recurrence_end = ?
+            WHERE id = ?
+        """, (title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end, reminder_id)).rowcount
+        if rows_updated:
+            notifications = connection.execute("SELECT id, notification_type, scheduled_time FROM notifications WHERE reminder_id = ? AND is_active = 1", (reminder_id,)).fetchall()
+            for notification in notifications:
+                next_send = calculate_first_send_at(reminder_datetime, notification["notification_type"], notification["scheduled_time"])
+                connection.execute("UPDATE notifications SET next_send_at = ? WHERE id = ?", (next_send, notification["id"]))
+        return rows_updated
 
-    reminder = cursor.fetchone()
 
-    connection.close()
+def reschedule_reminder(reminder_id, new_datetime):
+    with connect() as connection:
+        cursor = connection.execute("UPDATE reminders SET reminder_datetime = ?, status = 'pending' WHERE id = ?", (new_datetime, reminder_id))
+        if cursor.rowcount:
+            connection.execute("UPDATE notifications SET is_active = 1, next_send_at = ? WHERE reminder_id = ?", (new_datetime, reminder_id))
+        return cursor.rowcount
 
+
+def complete_reminder(reminder_id):
+    with connect() as connection:
+        reminder = connection.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
+        if reminder is None:
+            return 0
+
+        next_date = datetime.fromisoformat(reminder["reminder_datetime"])
+        if reminder["recurrence_type"] == "daily":
+            next_date += timedelta(days=reminder["recurrence_interval"])
+        elif reminder["recurrence_type"] == "weekly":
+            next_date += timedelta(weeks=reminder["recurrence_interval"])
+        else:
+            next_date = None
+
+        end = datetime.fromisoformat(reminder["recurrence_end"]) if reminder["recurrence_end"] else None
+        if next_date is not None and (end is None or next_date <= end):
+            next_iso = next_date.isoformat()
+            connection.execute("UPDATE reminders SET reminder_datetime = ?, status = 'pending' WHERE id = ?", (next_iso, reminder_id))
+            notifications = connection.execute("SELECT id, notification_type, scheduled_time FROM notifications WHERE reminder_id = ?", (reminder_id,)).fetchall()
+            for notification in notifications:
+                first_send = calculate_first_send_at(next_iso, notification["notification_type"], notification["scheduled_time"])
+                connection.execute("UPDATE notifications SET is_active = 1, next_send_at = ? WHERE id = ?", (first_send, notification["id"]))
+        else:
+            connection.execute("UPDATE reminders SET status = 'completed' WHERE id = ?", (reminder_id,))
+            connection.execute("UPDATE notifications SET is_active = 0 WHERE reminder_id = ?", (reminder_id,))
+        return 1
+
+
+def delete_reminder(reminder_id):
+    with connect() as connection:
+        return connection.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,)).rowcount
+
+
+def calculate_first_send_at(reminder_datetime, notification_type, scheduled_time=None):
+    reminder_date = datetime.fromisoformat(reminder_datetime)
+    if notification_type == "specific_time":
+        notification_time = datetime.strptime(scheduled_time, "%H:%M").time()
+        first = datetime.combine(reminder_date.date(), notification_time)
+        if first < reminder_date:
+            first += timedelta(days=1)
+        return first.isoformat()
+    return reminder_date.isoformat()
+
+
+def create_notification(reminder_id, notification_type="interval", interval_minutes=15, scheduled_time=None, next_send_at=None):
+    reminder = get_reminder_by_id(reminder_id)
     if reminder is None:
-        return None
-
-    return dict(reminder)
-
-
-def calculate_next_date(reminder_datetime, recurrence_type, recurrence_interval):
-
-    current_date = datetime.fromisoformat(reminder_datetime)
-
-    if recurrence_type == "daily":
-        next_date = current_date + timedelta(days=recurrence_interval)
-
-    elif recurrence_type == "weekly":
-        next_date = current_date + timedelta(weeks=recurrence_interval)
-
-    elif recurrence_type == "monthly":
-        # Vamos implementar esta parte a seguir.
-        pass
-
-    elif recurrence_type == "yearly":
-        # Vamos implementar esta parte a seguir.
-        pass
-
-    else:
-        return None
-
-    return next_date.isoformat()
-
-#notificações que estão na hora de ser enviadas 
-def get_due_notifications():
-    connection = sqlite3.connect(DATABASE_PATH)
-    connection.row_factory = sqlite3.Row
-
-    cursor = connection.cursor()
-
-    current_time = datetime.now().isoformat()
-
-    cursor.execute("""
-        SELECT
-            notifications.id AS notification_id,
-            notifications.reminder_id,
-            notifications.interval_minutes,
-            notifications.next_send_at,
-            reminders.title,
-            reminders.description
-        FROM notifications
-        JOIN reminders
-            ON notifications.reminder_id = reminders.id
-        WHERE notifications.is_active = 1
-        AND reminders.status = 'pending'
-        AND notifications.next_send_at <= ?
-    """, (current_time,))
-
-    notifications = cursor.fetchall()
-
-    connection.close()
-
-    return [dict(notification) for notification in notifications]
+        raise ValueError("Reminder not found")
+    next_send_at = next_send_at or calculate_first_send_at(reminder["reminder_datetime"], notification_type, scheduled_time)
+    with connect() as connection:
+        cursor = connection.execute("""
+            INSERT INTO notifications (reminder_id, notification_type, interval_minutes, scheduled_time, next_send_at)
+            VALUES (?, ?, ?, ?, ?)
+        """, (reminder_id, notification_type, interval_minutes or 15, scheduled_time, next_send_at))
+        return cursor.lastrowid
 
 
+def get_notifications_by_reminder(reminder_id):
+    with connect() as connection:
+        if not connection.execute("SELECT 1 FROM reminders WHERE id = ?", (reminder_id,)).fetchone():
+            return None
+        return _dicts(connection.execute("SELECT * FROM notifications WHERE reminder_id = ? ORDER BY id", (reminder_id,)).fetchall())
+
+
+def toggle_notification(notification_id, is_active):
+    with connect() as connection:
+        return connection.execute("UPDATE notifications SET is_active = ? WHERE id = ?", (is_active, notification_id)).rowcount
+
+
+def delete_notification(notification_id):
+    with connect() as connection:
+        return connection.execute("DELETE FROM notifications WHERE id = ?", (notification_id,)).rowcount
 
 
 def get_due_notifications():
-    connection = sqlite3.connect(DATABASE_PATH)
-    connection.row_factory = sqlite3.Row
-
-    cursor = connection.cursor()
-
-    current_time = datetime.now().isoformat()
-
-    cursor.execute("""
-        SELECT
-            notifications.id AS notification_id,
-            notifications.reminder_id,
-            notifications.interval_minutes,
-            notifications.next_send_at,
-            reminders.title,
-            reminders.description
-        FROM notifications
-        JOIN reminders
-            ON notifications.reminder_id = reminders.id
-        WHERE notifications.is_active = 1
-        AND reminders.status = 'pending'
-        AND notifications.next_send_at <= ?
-    """, (current_time,))
-
-    notifications = cursor.fetchall()
-
-    connection.close()
-
-    return [dict(notification) for notification in notifications]
+    now = datetime.now().isoformat(timespec="seconds")
+    with connect() as connection:
+        return _dicts(connection.execute("""
+            SELECT n.id AS notification_id, n.reminder_id, n.interval_minutes, n.next_send_at,
+                   r.title, r.description
+            FROM notifications n JOIN reminders r ON r.id = n.reminder_id
+            WHERE n.is_active = 1 AND r.status = 'pending' AND n.next_send_at <= ?
+            ORDER BY n.next_send_at
+        """, (now,)).fetchall())
 
 
-# Calcula e guarda a próxima hora de envio.
+def dispatch_due_notifications():
+    """Queue due reminders once and advance their next delivery time."""
+    due = get_due_notifications()
+    for item in due:
+        with connect() as connection:
+            still_due = connection.execute("""
+                SELECT n.notification_type, n.interval_minutes, n.scheduled_time
+                FROM notifications n JOIN reminders r ON r.id = n.reminder_id
+                WHERE n.id = ? AND n.is_active = 1 AND r.status = 'pending' AND n.next_send_at <= ?
+            """, (item["notification_id"], datetime.now().isoformat(timespec="seconds"))).fetchone()
+            if still_due is None:
+                continue
+            connection.execute("""
+                INSERT INTO notification_events (notification_id, reminder_id, title, description)
+                VALUES (?, ?, ?, ?)
+            """, (item["notification_id"], item["reminder_id"], item["title"], item["description"]))
+            if still_due["notification_type"] == "specific_time":
+                next_send = datetime.combine(datetime.now().date() + timedelta(days=1), datetime.strptime(still_due["scheduled_time"], "%H:%M").time())
+            else:
+                next_send = datetime.now() + timedelta(minutes=max(still_due["interval_minutes"], 1))
+            connection.execute("UPDATE notifications SET next_send_at = ? WHERE id = ?", (next_send.isoformat(timespec="seconds"), item["notification_id"]))
+
+
+def consume_notification_events():
+    with connect() as connection:
+        events = _dicts(connection.execute("SELECT * FROM notification_events ORDER BY id").fetchall())
+        if events:
+            connection.executemany("DELETE FROM notification_events WHERE id = ?", [(event["id"],) for event in events])
+        return events
+
+
 def schedule_next_notification(notification_id):
-    connection = sqlite3.connect(DATABASE_PATH)
-    cursor = connection.cursor()
+    with connect() as connection:
+        row = connection.execute("SELECT interval_minutes FROM notifications WHERE id = ? AND is_active = 1", (notification_id,)).fetchone()
+        if row is None:
+            return False
+        next_send = datetime.now() + timedelta(minutes=max(row["interval_minutes"], 1))
+        connection.execute("UPDATE notifications SET next_send_at = ? WHERE id = ?", (next_send.isoformat(timespec="seconds"), notification_id))
+        return True
 
-    cursor.execute("""
-        SELECT interval_minutes
-        FROM notifications
-        WHERE id = ?
-    """, (notification_id,))
 
-    notification = cursor.fetchone()
+def save_push_subscription(subscription):
+    import json
+    with connect() as connection:
+        connection.execute("""INSERT INTO push_subscriptions (endpoint, subscription_json) VALUES (?, ?)
+            ON CONFLICT(endpoint) DO UPDATE SET subscription_json=excluded.subscription_json""",
+            (subscription["endpoint"], json.dumps(subscription)))
 
-    if notification is None:
-        connection.close()
-        return False
 
-    interval_minutes = notification[0]
-
-    next_send = datetime.now() + timedelta(
-        minutes=interval_minutes
-    )
-
-    cursor.execute("""
-        UPDATE notifications
-        SET next_send_at = ?
-        WHERE id = ?
-    """, (next_send.isoformat(), notification_id))
-
-    connection.commit()
-    connection.close()
-
-    return True
+def delete_push_subscription(endpoint):
+    with connect() as connection:
+        return connection.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,)).rowcount

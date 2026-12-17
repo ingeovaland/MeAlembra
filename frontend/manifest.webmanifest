@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "name": "MeAlembra — Lembretes",
+  "short_name": "MeAlembra",
+  "description": "Os seus lembretes, sempre consigo.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFF7ED",
+  "theme_color": "#D99A8C",
+  "icons": [
+    {
+      "src": "/assets/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

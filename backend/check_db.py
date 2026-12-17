@@ -1,15 +1,8 @@
-import sqlite3
-from database import DATABASE_PATH
+"""Run the same safe, data-preserving SQLite migration used at API startup."""
 
-connection = sqlite3.connect(DATABASE_PATH)
-cursor = connection.cursor()
+from database import init_db
 
-cursor.execute("""
-    ALTER TABLE notifications
-    ADD COLUMN next_send_at TEXT
-""")
 
-connection.commit()
-connection.close()
-
-print("Coluna next_send_at adicionada com sucesso!")
+if __name__ == "__main__":
+    init_db()
+    print("Base de dados verificada e atualizada.")

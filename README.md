@@ -1,141 +1,51 @@
-# ☁️ MeAlembra
+# MeAlembra
 
-**A personal task manager and reminder application designed to help users organize their daily activities and never forget what matters.**
+Aplicação web pessoal para tarefas, notas e lembretes. A API é FastAPI; localmente usa SQLite. Em produção usa PostgreSQL no Supabase, com Web Push enviado por uma Supabase Edge Function agendada.
 
-## About the Project
+## Desenvolvimento local
 
-MeAlembra is a task management application developed as a personal software development project because the owner keeps forgetting things. 
+Abra dois terminais PowerShell na pasta do projeto.
 
-Its main purpose is to allow users to create, organize, manage and complete tasks through a simple and intuitive interface.
-
-The application is designed to provide persistent reminders, helping users stay focused on their responsibilities until their tasks are completed.
-
-## Main Features
-
-### Task Management
-- Create reminders with a title, description, date and time.
-- View pending tasks.
-- Mark tasks as completed.
-- Reschedule existing reminders.
-- Delete tasks.
-
-### Persistent Notifications
-- Automatic notification configuration when a reminder is created.
-- Default notification interval of 15 minutes.
-- Notifications remain active until the associated task is completed.
-- Background scheduling system using Python.
-
-### User Personalization
-- Four visual themes:
-  - Pastel pink
-  - Pastel blue
-  - Neutral gray
-  - Beige and pastel yellow
-- Soft, minimal and responsive interface.
-
-### Planned Features
-- Task history.
-- Automatic identification of frequently created tasks.
-- Regular tasks section.
-- Calendar view.
-- User-specific preferences.
-- Real push notifications through Web Push.
-- Progressive Web App (PWA) installation.
-
-## Technologies
-
-| Area | Technology |
-|---|---|
-| Frontend | HTML, CSS, JavaScript |
-| Backend | Python, FastAPI |
-| Database | SQLite |
-| API Documentation | Swagger / OpenAPI | StackOverflow
-| Task Scheduling | APScheduler |
-| Version Control | Git and GitHub |
-| Future Notifications | Web Push API |
-
-## Project Structure
-
-```text
-MeAlembra/
-│
-├── backend/
-│   ├── main.py
-│   ├── database.py
-│   └── scheduler.py
-│
-├── frontend/
-│   ├── index.html
-│   ├── style.css
-│   └── app.js
-│
-├── .gitignore
-├── README.md
-└── CHANGELOG.md
-```
-
-## Running the Project
-
-### 1. Clone the repository
-
-```bash
-git clone YOUR_REPOSITORY_URL
-```
-
-### 2. Access the backend directory
-
-```bash
-cd MeAlembra/backend
-```
-
-### 3. Create and activate a virtual environment
-
-```bash
-python -m venv .venv
-```
-
-Windows PowerShell:
+### API
 
 ```powershell
+cd backend
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-```
-
-### 4. Install dependencies
-
-```bash
-pip install fastapi uvicorn apscheduler pywebpush
-```
-
-### 5. Start the backend
-
-```bash
+pip install -r requirements.txt
 python -m uvicorn main:app --reload
 ```
 
-### 6. Access the API documentation
+A API e a interface ficam em `http://127.0.0.1:8000`; documentação em `/docs` e estado em `/health`.
 
-Open:
+### Desenvolvimento da interface separado (opcional)
 
-```text
-http://127.0.0.1:8000/docs
+```powershell
+cd frontend
+python -m http.server 5500
 ```
 
-## Project Status
+Abra `http://127.0.0.1:5500`. O uso local suporta lembretes enquanto a aplicação está aberta. Web Push de produção requer HTTPS, Supabase PostgreSQL, VAPID e a Edge Function configurada.
 
-**In Development**
+## Produção
 
-The backend currently supports task management, SQLite persistence, notification configuration and background scheduling simulation.
+O caminho de produção usa:
 
-The frontend is under development. Real push notification delivery, user authentication and full PWA functionality are planned for future stages.
+- PostgreSQL, Vault, Cron e Edge Function do Supabase.
+- Um serviço Docker com HTTPS para a API FastAPI e a interface. O Supabase não hospeda diretamente o servidor Python.
+- O deploy gratuito está preparado como Blueprint do Render em `render.yaml`; o serviço adormece após 15 minutos sem tráfego e pode demorar cerca de um minuto a arrancar novamente.
+- PWA instalado no ecrã principal do iPhone; não é uma aplicação publicada na App Store.
 
-## Version Control
+Siga o guia completo em [`supabase/README.md`](supabase/README.md). O esquema SQL está em [`supabase/migrations/001_initial_schema.sql`](supabase/migrations/001_initial_schema.sql), e a função de envio está em [`supabase/functions/send-due-push/index.ts`](supabase/functions/send-due-push/index.ts).
 
-This project uses Git for version control.
+Variáveis essenciais do serviço FastAPI:
 
-Development changes are documented through commits and the project changelog.
+- `DATABASE_URL`: conexão PostgreSQL privada do Supabase, com SSL.
+- `MEALEMBRA_ENV=production`.
+- `MEALEMBRA_API_TOKEN`: palavra-passe exclusiva e longa para aceder à API.
+- `MEALEMBRA_VAPID_PUBLIC_KEY`: chave pública Web Push.
+- `FRONTEND_ORIGINS`: necessário apenas se frontend e API tiverem domínios diferentes.
 
-## Author
+Não coloque `DATABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, a chave privada VAPID ou `MEALEMBRA_API_TOKEN` no frontend ou no Git. A base SQLite local é ignorada pelo Git e não é copiada automaticamente para o Supabase.
 
-Developed as a personal software development project.
-
-**MeAlembra — Organize your tasks. Remember what matters.**
+No iPhone, use Safari em iOS/iPadOS 16.4 ou posterior, abra o endereço HTTPS, escolha **Partilhar > Adicionar ao ecrã principal**, abra a aplicação instalada e toque no sino para autorizar o push.

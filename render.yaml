@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: mealembra-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    healthCheckPath: /health
+    envVars:
+      - key: MEALEMBRA_ENV
+        value: production
+      - key: MEALEMBRA_API_TOKEN
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: MEALEMBRA_VAPID_PUBLIC_KEY
+        sync: false

@@ -1,31 +1,9 @@
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from database import (
-    get_due_notifications,
-    schedule_next_notification
-)
-
-def send_notification(notification):
-    print("--------------------------------")
-    print("MEALEMBRA - NOVA NOTIFICAÇÃO")
-    print(f"Lembrete: {notification['title']}")
-    print(f"Descrição: {notification['description']}")
-    print("--------------------------------")
-
-    return True
+from database import dispatch_due_notifications
 
 def check_notifications():
-
-    notifications = get_due_notifications()
-
-    for notification in notifications:
-
-        sent = send_notification(notification)
-
-        if sent:
-            schedule_next_notification(
-             notification["notification_id"]
-            )
+    dispatch_due_notifications()
 
 
 scheduler = BackgroundScheduler()
@@ -33,13 +11,18 @@ scheduler = BackgroundScheduler()
 scheduler.add_job(
     check_notifications,
     trigger="interval",
-    seconds=10
+    seconds=5,
+    id="check_notifications",
+    replace_existing=True,
+    max_instances=1,
+    coalesce=True
 )
 
 
 def start_scheduler():
-    scheduler.start()
-    print("MeAlembra Scheduler iniciado!")
+    if not scheduler.running:
+        scheduler.start()
+        print("MeAlembra Scheduler iniciado!")
 
 def stop_scheduler():
     if scheduler.running:

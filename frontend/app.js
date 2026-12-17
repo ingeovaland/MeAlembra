@@ -13,7 +13,306 @@ const todayDate = document.getElementById("today-date");
 
 
 // 7. CONFIGURAÇÃO DA API (guarda o endereco do backend)
-const API_URL = "http://127.0.0.1:8000";
+const isLocalFrontend = ["localhost", "127.0.0.1"].includes(window.location.hostname)
+    && window.location.port !== "8000";
+const API_URL = isLocalFrontend ? "http://127.0.0.1:8000" : window.location.origin;
+let tokenRequest = null;
+
+async function apiFetch(url, options = {}) {
+    let token = localStorage.getItem("mealembraApiToken");
+    const send = (accessToken) => fetch(url, {
+        ...options,
+        headers: {
+            ...(options.headers || {}),
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+        }
+    });
+
+    let response = await send(token);
+    if (response.status !== 401) return response;
+
+    if (!tokenRequest) {
+        tokenRequest = (async () => {
+            const password = window.prompt("Introduza a palavra-passe de acesso ao MeAlembra:");
+            if (!password) return null;
+            const login = await fetch(`${API_URL}/auth/token`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ password })
+            });
+            if (!login.ok) {
+                localStorage.removeItem("mealembraApiToken");
+                showToast("Palavra-passe incorreta. Tente novamente.", "error");
+                return null;
+            }
+            return (await login.json()).access_token;
+        })();
+    }
+    token = await tokenRequest;
+    tokenRequest = null;
+    if (!token) return response;
+    localStorage.setItem("mealembraApiToken", token);
+    response = await send(token);
+    return response;
+}
+
+
+// CARREGAR TAREFAS DA API
+// CARREGAR E APRESENTAR TAREFAS
+
+async function loadTasks() {
+
+    try {
+
+        // Consultar os lembretes guardados na API
+        const response = await apiFetch(`${API_URL}/reminders`);
+
+        if (!response.ok) {
+            throw new Error("Não foi possível carregar as tarefas divaannn :(.");
+        }
+
+        // Converter a resposta para JavaScript
+        const tasks = await response.json();
+
+        // Separar tarefas pendentes e concluídas
+        const pendingTasks = tasks.filter(task => task.status === "pending");
+
+        const completedTasks = tasks.filter(task => task.status === "completed");
+
+        // Apresentar os cartões
+        renderTasks(pendingTasks, completedTasks);
+
+    } catch (error) {
+
+        console.error("Erro ao carregar tarefas:", error);
+
+        showToast("Não foi possível carregar as tarefas divaaaa :(.", "error");
+
+    }
+
+}
+
+
+/* ==================================
+   DESENHAR OS CARTÕES DAS TAREFAS
+================================== */
+
+function renderTasks(pendingTasks, completedTasks) {
+
+    const pendingContainer = document.getElementById("pending-tasks");
+
+    const completedContainer = document.getElementById("completed-tasks");
+
+    // Limpar os conteúdos anteriores
+    pendingContainer.innerHTML = "";
+    completedContainer.innerHTML = "";
+
+    // Apresentar mensagem quando não existem tarefas pendentes
+    if (pendingTasks.length === 0) {
+
+        pendingContainer.innerHTML = `
+            <p class="empty-message">
+                Relaxa diva, não tem nada pendente. Aproveita o dia! ♡
+            </p>
+        `;
+
+    }
+
+    // Criar um cartão para cada tarefa pendente
+    pendingTasks.forEach(function(task) {
+
+        const card = createTaskCard(task);
+
+        pendingContainer.appendChild(card);
+
+    });
+
+    // Apresentar mensagem quando não existem tarefas concluídas
+    if (completedTasks.length === 0) {
+
+        completedContainer.innerHTML = `
+            <p class="empty-message">
+                Ainda não tem tarefas concluídas divaa. ♡
+            </p>
+        `;
+
+    }
+
+    // Criar um cartão para cada tarefa concluída
+    completedTasks.forEach(function(task) {
+
+        const card = createTaskCard(task);
+
+        completedContainer.appendChild(card);
+
+    });
+
+}
+
+
+
+/* ==================================
+   CRIAR UM CARTÃO INDIVIDUAL
+================================== */
+
+function createTaskCard(task) {
+
+    const card = document.createElement("div");
+
+    card.classList.add("task-card");
+
+    // Identificar se a tarefa já foi concluída
+    const isCompleted = task.status === "completed";
+
+    // Converter a data e hora
+    const reminderDate = new Date(task.reminder_datetime);
+
+    const formattedDate = reminderDate.toLocaleDateString("pt-PT");
+
+    const formattedTime = reminderDate.toLocaleTimeString("pt-PT", {
+        hour: "2-digit",
+        minute: "2-digit"
+    });
+
+    // Criar título
+    const title = document.createElement("h3");
+    title.textContent = task.title;
+
+    // Criar descrição
+    const description = document.createElement("p");
+    description.textContent = task.description || "Sem descrição.";
+
+    // Criar data
+    const date = document.createElement("span");
+    date.textContent = `📅 ${formattedDate}`;
+
+    // Criar hora
+    const time = document.createElement("span");
+    time.textContent = `🕒 ${formattedTime}`;
+
+    // Criar área dos botões
+    const actions = document.createElement("div");
+    actions.classList.add("task-actions");
+
+    // Botão para concluir a tarefa
+    if (!isCompleted) {
+
+        const completeButton = document.createElement("button");
+
+        completeButton.textContent = "✓ Concluir";
+
+        completeButton.classList.add("complete-button");
+
+        completeButton.addEventListener("click", function() {
+            completeTask(task.id);
+        });
+
+        actions.appendChild(completeButton);
+
+    }
+
+    // Botão para eliminar a tarefa
+    const deleteButton = document.createElement("button");
+
+    deleteButton.textContent = "Eliminar";
+
+    deleteButton.classList.add("delete-button");
+
+    deleteButton.addEventListener("click", function() {
+        deleteTask(task.id);
+    });
+
+    actions.appendChild(deleteButton);
+
+    // Montar o cartão
+    card.appendChild(title);
+    card.appendChild(description);
+    card.appendChild(date);
+    card.appendChild(document.createElement("br"));
+    card.appendChild(time);
+    card.appendChild(actions);
+
+    return card;
+}
+
+
+/* ==================================
+   CONCLUIR UMA TAREFA
+================================== */
+
+async function completeTask(taskId) {
+
+    try {
+
+        const response = await apiFetch(
+            `${API_URL}/reminders/${taskId}/complete`,
+            {
+                method: "PATCH"
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error("Não foi possível concluir a tarefa.");
+        }
+
+        showToast("Tarefa concluída! Muito bem! ♡", "success");
+
+        // Atualizar os cartões
+        await loadTasks();
+
+    } catch (error) {
+
+        console.error("Erro ao concluir tarefa:", error);
+
+        showToast("Não foi possível concluir a tarefa.", "error");
+
+    }
+
+}
+
+
+/* ==================================
+   ELIMINAR UMA TAREFA
+================================== */
+
+async function deleteTask(taskId) {
+
+    // Pedir confirmação antes de eliminar
+    const confirmed = confirm("Quer mesmo eliminar a tarefa?");
+
+    if (!confirmed) {
+        return;
+    }
+
+    try {
+
+        const response = await apiFetch(
+            `${API_URL}/reminders/${taskId}`,
+            {
+                method: "DELETE"
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error("Não foi possível eliminar a tarefa.");
+        }
+
+        showToast("Tarefa eliminada com sucesso! ♡", "success");
+
+        // Atualizar os cartões
+        await loadTasks();
+
+    } catch (error) {
+
+        console.error("Erro ao eliminar tarefa:", error);
+
+        showToast("Não foi possível eliminar a tarefa.", "error");
+
+    }
+
+}
+
+
 
 
 // 8. CRIAR UMA NOVA TAREFA
@@ -39,7 +338,7 @@ taskForm.addEventListener("submit", async function(event) {
     const reminderData = {
         title: title,
         description: description,
-        reminder_datetime: `${date}T${time}:00`,
+        reminder_datetime: new Date(`${date}T${time}:00`).toISOString(),
         recurrence_type: "none",
         recurrence_interval: 1,
         recurrence_end: null
@@ -48,7 +347,7 @@ taskForm.addEventListener("submit", async function(event) {
     try {
 
         // Enviar os dados para a FastAPI
-        const response = await fetch(`${API_URL}/reminders`, {
+        const response = await apiFetch(`${API_URL}/reminders`, {
 
             method: "POST",
 
@@ -79,6 +378,7 @@ taskForm.addEventListener("submit", async function(event) {
 
         // Fechar o formulário
         taskFormSection.classList.add("hidden");
+        await loadTasks();
 
     } catch (error) {
 
@@ -311,10 +611,15 @@ function showToast(message, type = "success") {
     }
 
     // Criar o conteúdo da notificação
-    toast.innerHTML = `
-        <span class="toast-icon">${icon}</span>
-        <span class="toast-message">${message}</span>
-    `;
+    const iconElement = document.createElement("span");
+    iconElement.classList.add("toast-icon");
+    iconElement.textContent = icon;
+
+    const messageElement = document.createElement("span");
+    messageElement.classList.add("toast-message");
+    messageElement.textContent = message;
+
+    toast.append(iconElement, messageElement);
 
     // Adicionar a notificação ao ecrã
     toastContainer.appendChild(toast);
@@ -327,4 +632,112 @@ function showToast(message, type = "success") {
 
 
 
-showToast("Olá! O MeAlembra está a funcionar! ♡");
+// Carregar as tarefas quando a aplicação abrir
+loadTasks();
+
+// Ativar Web Push no dispositivo. No iPhone, a app tem de estar instalada no ecrã principal.
+const notificationButton = document.querySelector(".notification-button");
+function decodeApplicationServerKey(value) {
+    const padded = value.replace(/-/g, "+").replace(/_/g, "/");
+    const raw = atob(padded + "=".repeat((4 - padded.length % 4) % 4));
+    return Uint8Array.from(raw, (character) => character.charCodeAt(0));
+}
+
+if (notificationButton) {
+    notificationButton.title = "Ativar ou desativar notificações push";
+    notificationButton.addEventListener("click", async function () {
+        try {
+            if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+                throw new Error("Este navegador não suporta notificações push.");
+            }
+            const registration = await navigator.serviceWorker.ready;
+            let subscription = await registration.pushManager.getSubscription();
+            if (subscription) {
+                const removed = await apiFetch(`${API_URL}/push/subscribe`, {
+                    method: "DELETE",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(subscription.toJSON())
+                });
+                if (!removed.ok) throw new Error("Não foi possível desativar as notificações no servidor.");
+                await subscription.unsubscribe();
+                showToast("Notificações push desativadas neste dispositivo.", "success");
+                return;
+            }
+
+            if (Notification.permission !== "granted") {
+                const permission = await Notification.requestPermission();
+                if (permission !== "granted") throw new Error("Permita as notificações nas definições do dispositivo.");
+            }
+            const keyResponse = await apiFetch(`${API_URL}/push/public-key`);
+            if (!keyResponse.ok) throw new Error("O servidor ainda não tem as notificações push configuradas.");
+            const { public_key: applicationServerKey } = await keyResponse.json();
+            subscription = await registration.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: decodeApplicationServerKey(applicationServerKey)
+            });
+            const saved = await apiFetch(`${API_URL}/push/subscribe`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(subscription.toJSON())
+            });
+            if (!saved.ok) {
+                await subscription.unsubscribe();
+                throw new Error("Não foi possível guardar este dispositivo no servidor.");
+            }
+            showToast("Notificações push ativadas neste dispositivo. ♡", "success");
+        } catch (error) {
+            console.error("Falha ao configurar Web Push:", error);
+            showToast(error.message || "Não foi possível configurar notificações push.", "warning");
+        }
+    });
+}
+
+let checkingNotifications = false;
+async function showSystemNotification(title, body) {
+    if (!("Notification" in window) || Notification.permission !== "granted") return false;
+    try {
+        if ("serviceWorker" in navigator) {
+            const registration = await navigator.serviceWorker.ready;
+            await registration.showNotification(title, {
+                body,
+                icon: "/assets/app-icon.svg"
+            });
+        } else {
+            new Notification(title, { body });
+        }
+        return true;
+    } catch (error) {
+        console.error("Não foi possível mostrar a notificação do sistema:", error);
+        return false;
+    }
+}
+
+async function checkNotificationEvents() {
+    if (checkingNotifications) return;
+    checkingNotifications = true;
+    try {
+        const response = await apiFetch(`${API_URL}/notification-events/consume`, { method: "POST" });
+        if (!response.ok) return;
+        const events = await response.json();
+        for (const event of events) {
+            const body = event.description || "Está na hora do seu lembrete.";
+            const shown = await showSystemNotification(`MeAlembra: ${event.title}`, body);
+            if (!shown) {
+                showToast(`Lembrete: ${event.title} — ${body}`, "warning");
+            }
+        }
+    } catch (error) {
+        console.error("Erro ao verificar notificações:", error);
+    } finally {
+        checkingNotifications = false;
+    }
+}
+
+checkNotificationEvents();
+window.setInterval(checkNotificationEvents, 5000);
+
+if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
+    navigator.serviceWorker.register("/service-worker.js").catch((error) => {
+        console.error("Não foi possível instalar o modo de aplicação:", error);
+    });
+}
