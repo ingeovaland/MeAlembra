@@ -1,7 +1,8 @@
-"""PostgreSQL persistence for Supabase. Schema is managed by supabase/migrations."""
+"""PostgreSQL persistence for Supabase; every user-owned query is tenant-scoped."""
 
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+import json
 import os
 from zoneinfo import ZoneInfo
 
@@ -25,7 +26,7 @@ def connect():
 
 
 def init_db():
-    # Apply supabase/migrations/001_initial_schema.sql in the Supabase SQL editor.
+    # Apply supabase/migrations/002_user_accounts.sql in the Supabase SQL editor.
     with connect() as connection:
         connection.execute("SELECT 1")
 
@@ -34,42 +35,45 @@ def _rows(cursor):
     return [dict(row) for row in cursor.fetchall()]
 
 
-def get_all_notes():
+def get_all_notes(user_id):
     with connect() as c:
-        return _rows(c.execute("SELECT * FROM notes ORDER BY id DESC"))
+        return _rows(c.execute("SELECT id, title, content FROM notes WHERE user_id=%s ORDER BY id DESC", (user_id,)))
 
 
-def create_note(title, content):
+def create_note(user_id, title, content):
     with connect() as c:
-        return dict(c.execute("INSERT INTO notes (title, content) VALUES (%s, %s) RETURNING id, title, content", (title, content)).fetchone())
+        return dict(c.execute(
+            "INSERT INTO notes (user_id, title, content) VALUES (%s, %s, %s) RETURNING id, title, content",
+            (user_id, title, content),
+        ).fetchone())
 
 
-def update_note(note_id, title, content):
+def update_note(user_id, note_id, title, content):
     with connect() as c:
-        return c.execute("UPDATE notes SET title=%s, content=%s WHERE id=%s", (title, content, note_id)).rowcount
+        return c.execute("UPDATE notes SET title=%s, content=%s WHERE id=%s AND user_id=%s", (title, content, note_id, user_id)).rowcount
 
 
-def delete_note(note_id):
+def delete_note(user_id, note_id):
     with connect() as c:
-        return c.execute("DELETE FROM notes WHERE id=%s", (note_id,)).rowcount
+        return c.execute("DELETE FROM notes WHERE id=%s AND user_id=%s", (note_id, user_id)).rowcount
 
 
-def create_reminder(title, description, reminder_datetime, recurrence_type="none", recurrence_interval=1, recurrence_end=None):
+def create_reminder(user_id, title, description, reminder_datetime, recurrence_type="none", recurrence_interval=1, recurrence_end=None):
     with connect() as c:
-        row = c.execute("""INSERT INTO reminders (title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end)
-            VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
-            (title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end)).fetchone()
+        row = c.execute("""INSERT INTO reminders (user_id, title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end)
+            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (user_id, title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end)).fetchone()
         return row["id"]
 
 
-def get_all_reminders():
+def get_all_reminders(user_id):
     with connect() as c:
-        return _rows(c.execute("SELECT * FROM reminders ORDER BY reminder_datetime ASC"))
+        return _rows(c.execute("SELECT * FROM reminders WHERE user_id=%s ORDER BY reminder_datetime ASC", (user_id,)))
 
 
-def get_reminder_by_id(reminder_id):
+def get_reminder_by_id(user_id, reminder_id):
     with connect() as c:
-        row = c.execute("SELECT * FROM reminders WHERE id=%s", (reminder_id,)).fetchone()
+        row = c.execute("SELECT * FROM reminders WHERE id=%s AND user_id=%s", (reminder_id, user_id)).fetchone()
         return dict(row) if row else None
 
 
@@ -86,30 +90,30 @@ def calculate_first_send_at(reminder_datetime, notification_type, scheduled_time
     return reminder_date.isoformat()
 
 
-def update_reminder(reminder_id, title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end):
+def update_reminder(user_id, reminder_id, title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end):
     with connect() as c:
         cursor = c.execute("""UPDATE reminders SET title=%s, description=%s, reminder_datetime=%s,
-            recurrence_type=%s, recurrence_interval=%s, recurrence_end=%s WHERE id=%s""",
-            (title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end, reminder_id))
+            recurrence_type=%s, recurrence_interval=%s, recurrence_end=%s WHERE id=%s AND user_id=%s""",
+            (title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end, reminder_id, user_id))
         if cursor.rowcount:
-            rows = c.execute("SELECT id, notification_type, scheduled_time FROM notifications WHERE reminder_id=%s AND is_active", (reminder_id,)).fetchall()
+            rows = c.execute("SELECT id, notification_type, scheduled_time FROM notifications WHERE reminder_id=%s AND user_id=%s AND is_active", (reminder_id, user_id)).fetchall()
             for n in rows:
                 scheduled = n["scheduled_time"].strftime("%H:%M") if n["scheduled_time"] else None
-                c.execute("UPDATE notifications SET next_send_at=%s WHERE id=%s", (calculate_first_send_at(reminder_datetime, n["notification_type"], scheduled), n["id"]))
+                c.execute("UPDATE notifications SET next_send_at=%s WHERE id=%s AND user_id=%s", (calculate_first_send_at(reminder_datetime, n["notification_type"], scheduled), n["id"], user_id))
         return cursor.rowcount
 
 
-def reschedule_reminder(reminder_id, new_datetime):
+def reschedule_reminder(user_id, reminder_id, new_datetime):
     with connect() as c:
-        cur = c.execute("UPDATE reminders SET reminder_datetime=%s, status='pending' WHERE id=%s", (new_datetime, reminder_id))
+        cur = c.execute("UPDATE reminders SET reminder_datetime=%s, status='pending' WHERE id=%s AND user_id=%s", (new_datetime, reminder_id, user_id))
         if cur.rowcount:
-            c.execute("UPDATE notifications SET is_active=true, next_send_at=%s WHERE reminder_id=%s", (new_datetime, reminder_id))
+            c.execute("UPDATE notifications SET is_active=true, next_send_at=%s WHERE reminder_id=%s AND user_id=%s", (new_datetime, reminder_id, user_id))
         return cur.rowcount
 
 
-def complete_reminder(reminder_id):
+def complete_reminder(user_id, reminder_id):
     with connect() as c:
-        reminder = c.execute("SELECT * FROM reminders WHERE id=%s FOR UPDATE", (reminder_id,)).fetchone()
+        reminder = c.execute("SELECT * FROM reminders WHERE id=%s AND user_id=%s FOR UPDATE", (reminder_id, user_id)).fetchone()
         if not reminder:
             return 0
         next_date = datetime.fromisoformat(str(reminder["reminder_datetime"])).astimezone(APP_TIMEZONE)
@@ -122,59 +126,58 @@ def complete_reminder(reminder_id):
         end = datetime.fromisoformat(str(reminder["recurrence_end"])).astimezone(APP_TIMEZONE) if reminder["recurrence_end"] else None
         if next_date is not None and (end is None or next_date <= end):
             next_iso = next_date.isoformat()
-            c.execute("UPDATE reminders SET reminder_datetime=%s, status='pending' WHERE id=%s", (next_iso, reminder_id))
-            notifications = c.execute("SELECT id, notification_type, scheduled_time FROM notifications WHERE reminder_id=%s", (reminder_id,)).fetchall()
+            c.execute("UPDATE reminders SET reminder_datetime=%s, status='pending' WHERE id=%s AND user_id=%s", (next_iso, reminder_id, user_id))
+            notifications = c.execute("SELECT id, notification_type, scheduled_time FROM notifications WHERE reminder_id=%s AND user_id=%s", (reminder_id, user_id)).fetchall()
             for n in notifications:
                 scheduled = n["scheduled_time"].strftime("%H:%M") if n["scheduled_time"] else None
-                c.execute("UPDATE notifications SET is_active=true, next_send_at=%s WHERE id=%s", (calculate_first_send_at(next_iso, n["notification_type"], scheduled), n["id"]))
+                c.execute("UPDATE notifications SET is_active=true, next_send_at=%s WHERE id=%s AND user_id=%s", (calculate_first_send_at(next_iso, n["notification_type"], scheduled), n["id"], user_id))
         else:
-            c.execute("UPDATE reminders SET status='completed' WHERE id=%s", (reminder_id,))
-            c.execute("UPDATE notifications SET is_active=false WHERE reminder_id=%s", (reminder_id,))
+            c.execute("UPDATE reminders SET status='completed' WHERE id=%s AND user_id=%s", (reminder_id, user_id))
+            c.execute("UPDATE notifications SET is_active=false WHERE reminder_id=%s AND user_id=%s", (reminder_id, user_id))
         return 1
 
 
-def delete_reminder(reminder_id):
+def delete_reminder(user_id, reminder_id):
     with connect() as c:
-        return c.execute("DELETE FROM reminders WHERE id=%s", (reminder_id,)).rowcount
+        return c.execute("DELETE FROM reminders WHERE id=%s AND user_id=%s", (reminder_id, user_id)).rowcount
 
 
-def create_notification(reminder_id, notification_type="interval", interval_minutes=15, scheduled_time=None, next_send_at=None):
+def create_notification(user_id, reminder_id, notification_type="interval", interval_minutes=15, scheduled_time=None, next_send_at=None):
     with connect() as c:
-        reminder = c.execute("SELECT reminder_datetime FROM reminders WHERE id=%s", (reminder_id,)).fetchone()
+        reminder = c.execute("SELECT reminder_datetime FROM reminders WHERE id=%s AND user_id=%s", (reminder_id, user_id)).fetchone()
         if not reminder:
             raise ValueError("Reminder not found")
         next_send_at = next_send_at or calculate_first_send_at(str(reminder["reminder_datetime"]), notification_type, scheduled_time)
-        row = c.execute("""INSERT INTO notifications (reminder_id, notification_type, interval_minutes, scheduled_time, next_send_at)
-            VALUES (%s,%s,%s,%s,%s) RETURNING id""", (reminder_id, notification_type, interval_minutes or 15, scheduled_time, next_send_at)).fetchone()
+        row = c.execute("""INSERT INTO notifications (user_id, reminder_id, notification_type, interval_minutes, scheduled_time, next_send_at)
+            VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""", (user_id, reminder_id, notification_type, interval_minutes or 15, scheduled_time, next_send_at)).fetchone()
         return row["id"]
 
 
-def get_notifications_by_reminder(reminder_id):
+def get_notifications_by_reminder(user_id, reminder_id):
     with connect() as c:
-        if not c.execute("SELECT 1 FROM reminders WHERE id=%s", (reminder_id,)).fetchone():
+        if not c.execute("SELECT 1 FROM reminders WHERE id=%s AND user_id=%s", (reminder_id, user_id)).fetchone():
             return None
-        return _rows(c.execute("SELECT * FROM notifications WHERE reminder_id=%s ORDER BY id", (reminder_id,)))
+        return _rows(c.execute("SELECT * FROM notifications WHERE reminder_id=%s AND user_id=%s ORDER BY id", (reminder_id, user_id)))
 
 
-def toggle_notification(notification_id, is_active):
+def toggle_notification(user_id, notification_id, is_active):
     with connect() as c:
-        return c.execute("UPDATE notifications SET is_active=%s WHERE id=%s", (bool(is_active), notification_id)).rowcount
+        return c.execute("UPDATE notifications SET is_active=%s WHERE id=%s AND user_id=%s", (bool(is_active), notification_id, user_id)).rowcount
 
 
-def delete_notification(notification_id):
+def delete_notification(user_id, notification_id):
     with connect() as c:
-        return c.execute("DELETE FROM notifications WHERE id=%s", (notification_id,)).rowcount
+        return c.execute("DELETE FROM notifications WHERE id=%s AND user_id=%s", (notification_id, user_id)).rowcount
 
 
 def dispatch_due_notifications():
-    # Supabase Edge Function + Cron handles production delivery; this remains for local SQLite mode.
+    # Supabase Edge Function + Cron handles production delivery.
     return None
 
 
-def consume_notification_events():
+def consume_notification_events(user_id):
     with connect() as c:
-        rows = _rows(c.execute("DELETE FROM notification_events RETURNING *"))
-        return rows
+        return _rows(c.execute("DELETE FROM notification_events WHERE user_id=%s RETURNING *", (user_id,)))
 
 
 def schedule_next_notification(notification_id):
@@ -186,14 +189,16 @@ def schedule_next_notification(notification_id):
         return True
 
 
-def save_push_subscription(subscription):
-    import json
+def save_push_subscription(user_id, subscription):
     with connect() as c:
-        c.execute("""INSERT INTO push_subscriptions (endpoint, subscription_json) VALUES (%s, %s::jsonb)
-            ON CONFLICT(endpoint) DO UPDATE SET subscription_json=EXCLUDED.subscription_json""",
-            (subscription["endpoint"], json.dumps(subscription)))
+        row = c.execute("""INSERT INTO push_subscriptions (user_id, endpoint, subscription_json) VALUES (%s, %s, %s::jsonb)
+            ON CONFLICT(endpoint) DO UPDATE SET subscription_json=EXCLUDED.subscription_json
+            WHERE push_subscriptions.user_id=EXCLUDED.user_id RETURNING endpoint""",
+            (user_id, subscription["endpoint"], json.dumps(subscription))).fetchone()
+        if not row:
+            raise ValueError("Push endpoint belongs to another account; remove the previous subscription first")
 
 
-def delete_push_subscription(endpoint):
+def delete_push_subscription(user_id, endpoint):
     with connect() as c:
-        return c.execute("DELETE FROM push_subscriptions WHERE endpoint=%s", (endpoint,)).rowcount
+        return c.execute("DELETE FROM push_subscriptions WHERE endpoint=%s AND user_id=%s", (endpoint, user_id)).rowcount

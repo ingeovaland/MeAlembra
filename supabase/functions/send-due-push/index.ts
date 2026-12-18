@@ -27,7 +27,7 @@ Deno.serve(async (request) => {
 
     const [{ data: due, error: dueError }, { data: subscriptions, error: subError }] = await Promise.all([
       supabase.rpc("claim_due_notifications"),
-      supabase.from("push_subscriptions").select("endpoint, subscription_json"),
+      supabase.from("push_subscriptions").select("endpoint, subscription_json, user_id"),
     ]);
     if (dueError) throw dueError;
     if (subError) throw subError;
@@ -41,7 +41,8 @@ Deno.serve(async (request) => {
         url: "/",
         tag: `reminder-${reminder.reminder_id}`,
       });
-      for (const row of subscriptions ?? []) {
+      const userSubscriptions = (subscriptions ?? []).filter((row) => row.user_id === reminder.user_id);
+      for (const row of userSubscriptions) {
         try {
           await applicationServer.subscribe(row.subscription_json).pushTextMessage(payload, {
             ttl: 60 * 60,
@@ -50,7 +51,9 @@ Deno.serve(async (request) => {
           delivered += 1;
         } catch (error) {
           if (error instanceof webpush.PushMessageError && error.isGone()) {
-            await supabase.from("push_subscriptions").delete().eq("endpoint", row.endpoint);
+            await supabase.from("push_subscriptions").delete()
+              .eq("endpoint", row.endpoint)
+              .eq("user_id", reminder.user_id);
             expired += 1;
           } else {
             console.error("Push delivery failed", row.endpoint, error);

@@ -1,53 +1,38 @@
-# Supabase e Web Push
+# Supabase, contas e Web Push
 
-O Supabase guarda os dados, agenda a verificação de lembretes a cada minuto e executa o worker Web Push. A API FastAPI continua a ser um serviço Python separado e precisa de uma hospedagem HTTPS com Docker; o Supabase não executa diretamente o `main.py`. Para a API, deixei um Blueprint em `render.yaml` para o plano Free do Render.
+O Supabase guarda dados e executa o Cron e a Edge Function que enviam Web Push. A API FastAPI continua num serviço HTTPS separado, configurado pelo render.yaml.
 
-## Configuração do projeto Supabase
+## 1. Esquema e isolamento por conta
 
-1. Crie um projeto Supabase e guarde a palavra-passe da base de dados.
-2. No SQL Editor, execute `migrations/001_initial_schema.sql`.
-3. Na página **Database > Connect**, copie a connection string do pooler (modo Session) e guarde-a como `DATABASE_URL` no serviço que vai executar a API. Use SSL. Nunca publique essa string no frontend ou no Git.
-4. Instale o Supabase CLI e associe a pasta do projeto ao projeto remoto (`supabase login` e `supabase link`).
-5. Gere uma chave VAPID usando a biblioteca compatível com Deno, por exemplo:
+No SQL Editor do projeto, execute uma vez cada ficheiro, por ordem:
 
-   ```sh
-   deno eval 'import * as p from "jsr:@negrel/webpush@0.5.0"; const k=await p.generateVapidKeys(); console.log(JSON.stringify(await p.exportVapidKeys(k))); console.log("PUBLIC="+await p.exportApplicationServerKey(k));'
-   ```
+1. migrations/001_initial_schema.sql — tabelas iniciais e worker Cron.
+2. migrations/002_user_accounts.sql — user_id, políticas RLS e relações entre dados do mesmo utilizador.
 
-   Guarde o JSON JWK completo como segredo `MEALEMBRA_VAPID_KEYS`. Copie apenas o valor `PUBLIC=...` para `MEALEMBRA_VAPID_PUBLIC_KEY` no serviço FastAPI. Use um contacto real no formato `mailto:...` em `MEALEMBRA_VAPID_SUBJECT`. Não gere outra chave depois de subscrever dispositivos: as subscrições existentes dependem dela.
+O segundo script deixa linhas existentes sem user_id invisíveis para contas autenticadas. Se houver dados antigos que devam ser preservados, associe-os manualmente à conta correta antes de permitir acesso.
 
-6. Crie um segredo aleatório longo e configure-o como `MEALEMBRA_CRON_SECRET` tanto nas secrets das Edge Functions como no Vault da base de dados. Configure também `MEALEMBRA_VAPID_KEYS`, `MEALEMBRA_VAPID_SUBJECT`, `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` nos secrets da função. A chave `service_role` é privada e nunca deve ir para a aplicação web.
-7. Publique o worker:
+## 2. Supabase Auth
 
-   ```sh
-   supabase functions deploy send-due-push --no-verify-jwt
-   ```
+Ative o fornecedor Email em Authentication > Sign In / Providers. Em Authentication > URL Configuration, defina como Site URL o domínio HTTPS do Render, por exemplo https://mealembra-api.onrender.com, e adicione-o à lista de URLs de redirecionamento. Se a confirmação de email estiver ativa, o utilizador confirma o endereço antes do primeiro login.
 
-   A função recusa pedidos sem `x-cron-secret`; não a chame com a chave pública `anon`.
+No Render, configure estas variáveis:
 
-8. No SQL Editor, guarde no Vault o URL completo da função e o mesmo segredo de cron. Substitua os valores antes de executar:
+- SUPABASE_URL: URL pública do projeto, https://PROJECT_REF.supabase.co.
+- SUPABASE_PUBLISHABLE_KEY: chave publishable do projeto; é pública e protegida pelas regras RLS.
+- DATABASE_URL: URL PostgreSQL privada, preferencialmente pooler Session, com SSL.
+- MEALEMBRA_ENV=production.
+- MEALEMBRA_VAPID_PUBLIC_KEY.
 
-   ```sql
-   select vault.create_secret('https://PROJECT_REF.supabase.co/functions/v1/send-due-push', 'MEALEMBRA_PUSH_FUNCTION_URL');
-   select vault.create_secret('SEGREDO_ALEATORIO_LONGO', 'MEALEMBRA_CRON_SECRET');
-   ```
+A API valida cada access token consultando Supabase Auth e usa o ID validado em todas as consultas. Não coloque uma chave Supabase secret/service-role, DATABASE_URL, VAPID privado ou palavra-passe de base de dados no frontend.
 
-9. Execute `push-cron-setup.sql` uma vez para verificar lembretes a cada minuto. O Cron chama `claim_due_notifications()` de forma atómica e o worker envia o push a todos os dispositivos inscritos.
+## 3. Web Push
 
-## Configuração da API FastAPI
+Mantenha MEALEMBRA_VAPID_KEYS, MEALEMBRA_VAPID_SUBJECT e MEALEMBRA_CRON_SECRET nos secrets das Edge Functions. SUPABASE_URL e as chaves secret/service-role já são disponibilizadas pelo ambiente Supabase. Guarde em Vault o URL completo da função e o mesmo segredo de Cron, conforme push-cron-setup.sql.
 
-No serviço Docker que hospeda a API configure:
+Após aplicar a migração de contas, publique novamente send-due-push para usar o novo user_id retornado pelo claim_due_notifications() e enviar cada lembrete apenas às subscrições da conta correspondente. Mantenha a verificação JWT da função desligada; o código valida x-cron-secret.
 
-- `DATABASE_URL`: connection string PostgreSQL do Supabase, com SSL.
-- `MEALEMBRA_ENV=production`.
-- `MEALEMBRA_API_TOKEN`: palavra-passe exclusiva e longa para proteger a API.
-- `MEALEMBRA_VAPID_PUBLIC_KEY`: chave pública da etapa 5.
-- `FRONTEND_ORIGINS`: URL HTTPS pública da aplicação, se a interface e API forem servidas em domínios diferentes.
+O Cron verifica lembretes a cada minuto. O iPhone requer iOS/iPadOS 16.4 ou posterior e a app instalada no ecrã principal; o utilizador deve tocar no sino para subscrever o dispositivo.
 
-O `render.yaml` configura a API como serviço Docker gratuito na região Frankfurt, gera `MEALEMBRA_API_TOKEN` automaticamente e pede `DATABASE_URL` e `MEALEMBRA_VAPID_PUBLIC_KEY` como segredos no Render. Crie o serviço a partir do repositório GitHub e preencha essas duas variáveis. O `Dockerfile` serve a interface e API no mesmo domínio para evitar CORS. O Supabase hospeda a base de dados e o worker de push, mas não esta API Python.
+## 4. Publicação
 
-## iPhone
-
-Abra o domínio HTTPS no Safari do iPhone, use **Partilhar > Adicionar ao ecrã principal** e abra o ícone instalado. Toque no sino para permitir notificações e guardar a subscrição deste dispositivo. Web Push no iPhone requer iOS/iPadOS 16.4 ou posterior e a aplicação adicionada ao ecrã principal. O pedido de permissão tem de ocorrer após o toque do utilizador.
-
-O intervalo do worker é de um minuto, por isso o envio pode chegar até cerca de um minuto depois da hora marcada, além do tempo de entrega do serviço push. O serviço Free do Render adormece depois de 15 minutos sem pedidos e pode demorar cerca de um minuto a acordar; os primeiros acessos podem ser lentos. A base Supabase e o Cron continuam separados do processo da API. O Free do Supabase pode pausar projetos pouco usados; enquanto o projeto estiver pausado, Cron e push não são garantidos. Não há migração automática dos dados que ainda estejam em `backend/assistant.db`; execute-a separadamente depois de decidir que quer copiar esses dados.
+O render.yaml configura um serviço Docker gratuito em Frankfurt. O plano Free adormece após 15 minutos sem pedidos, pelo que a primeira abertura pode demorar. Configure no Render as variáveis acima e faça novo deploy depois de aplicar a migração e publicar a função.

@@ -103,28 +103,28 @@ def _dicts(rows):
     return [dict(row) for row in rows]
 
 
-def get_all_notes():
+def get_all_notes(user_id):
     with connect() as connection:
         return _dicts(connection.execute("SELECT * FROM notes ORDER BY id DESC").fetchall())
 
 
-def create_note(title, content):
+def create_note(user_id, title, content):
     with connect() as connection:
         cursor = connection.execute("INSERT INTO notes (title, content) VALUES (?, ?)", (title, content))
         return {"id": cursor.lastrowid, "title": title, "content": content}
 
 
-def update_note(note_id, title, content):
+def update_note(user_id, note_id, title, content):
     with connect() as connection:
         return connection.execute("UPDATE notes SET title = ?, content = ? WHERE id = ?", (title, content, note_id)).rowcount
 
 
-def delete_note(note_id):
+def delete_note(user_id, note_id):
     with connect() as connection:
         return connection.execute("DELETE FROM notes WHERE id = ?", (note_id,)).rowcount
 
 
-def create_reminder(title, description, reminder_datetime, recurrence_type="none", recurrence_interval=1, recurrence_end=None):
+def create_reminder(user_id, title, description, reminder_datetime, recurrence_type="none", recurrence_interval=1, recurrence_end=None):
     with connect() as connection:
         cursor = connection.execute("""
             INSERT INTO reminders (title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end)
@@ -133,18 +133,18 @@ def create_reminder(title, description, reminder_datetime, recurrence_type="none
         return cursor.lastrowid
 
 
-def get_all_reminders():
+def get_all_reminders(user_id):
     with connect() as connection:
         return _dicts(connection.execute("SELECT * FROM reminders ORDER BY reminder_datetime ASC").fetchall())
 
 
-def get_reminder_by_id(reminder_id):
+def get_reminder_by_id(user_id, reminder_id):
     with connect() as connection:
         row = connection.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
         return dict(row) if row else None
 
 
-def update_reminder(reminder_id, title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end):
+def update_reminder(user_id, reminder_id, title, description, reminder_datetime, recurrence_type, recurrence_interval, recurrence_end):
     with connect() as connection:
         rows_updated = connection.execute("""
             UPDATE reminders SET title = ?, description = ?, reminder_datetime = ?,
@@ -159,7 +159,7 @@ def update_reminder(reminder_id, title, description, reminder_datetime, recurren
         return rows_updated
 
 
-def reschedule_reminder(reminder_id, new_datetime):
+def reschedule_reminder(user_id, reminder_id, new_datetime):
     with connect() as connection:
         cursor = connection.execute("UPDATE reminders SET reminder_datetime = ?, status = 'pending' WHERE id = ?", (new_datetime, reminder_id))
         if cursor.rowcount:
@@ -167,7 +167,7 @@ def reschedule_reminder(reminder_id, new_datetime):
         return cursor.rowcount
 
 
-def complete_reminder(reminder_id):
+def complete_reminder(user_id, reminder_id):
     with connect() as connection:
         reminder = connection.execute("SELECT * FROM reminders WHERE id = ?", (reminder_id,)).fetchone()
         if reminder is None:
@@ -195,7 +195,7 @@ def complete_reminder(reminder_id):
         return 1
 
 
-def delete_reminder(reminder_id):
+def delete_reminder(user_id, reminder_id):
     with connect() as connection:
         return connection.execute("DELETE FROM reminders WHERE id = ?", (reminder_id,)).rowcount
 
@@ -211,8 +211,8 @@ def calculate_first_send_at(reminder_datetime, notification_type, scheduled_time
     return reminder_date.isoformat()
 
 
-def create_notification(reminder_id, notification_type="interval", interval_minutes=15, scheduled_time=None, next_send_at=None):
-    reminder = get_reminder_by_id(reminder_id)
+def create_notification(user_id, reminder_id, notification_type="interval", interval_minutes=15, scheduled_time=None, next_send_at=None):
+    reminder = get_reminder_by_id(user_id, reminder_id)
     if reminder is None:
         raise ValueError("Reminder not found")
     next_send_at = next_send_at or calculate_first_send_at(reminder["reminder_datetime"], notification_type, scheduled_time)
@@ -224,19 +224,19 @@ def create_notification(reminder_id, notification_type="interval", interval_minu
         return cursor.lastrowid
 
 
-def get_notifications_by_reminder(reminder_id):
+def get_notifications_by_reminder(user_id, reminder_id):
     with connect() as connection:
         if not connection.execute("SELECT 1 FROM reminders WHERE id = ?", (reminder_id,)).fetchone():
             return None
         return _dicts(connection.execute("SELECT * FROM notifications WHERE reminder_id = ? ORDER BY id", (reminder_id,)).fetchall())
 
 
-def toggle_notification(notification_id, is_active):
+def toggle_notification(user_id, notification_id, is_active):
     with connect() as connection:
         return connection.execute("UPDATE notifications SET is_active = ? WHERE id = ?", (is_active, notification_id)).rowcount
 
 
-def delete_notification(notification_id):
+def delete_notification(user_id, notification_id):
     with connect() as connection:
         return connection.execute("DELETE FROM notifications WHERE id = ?", (notification_id,)).rowcount
 
@@ -276,7 +276,7 @@ def dispatch_due_notifications():
             connection.execute("UPDATE notifications SET next_send_at = ? WHERE id = ?", (next_send.isoformat(timespec="seconds"), item["notification_id"]))
 
 
-def consume_notification_events():
+def consume_notification_events(user_id):
     with connect() as connection:
         events = _dicts(connection.execute("SELECT * FROM notification_events ORDER BY id").fetchall())
         if events:
@@ -294,7 +294,7 @@ def schedule_next_notification(notification_id):
         return True
 
 
-def save_push_subscription(subscription):
+def save_push_subscription(user_id, subscription):
     import json
     with connect() as connection:
         connection.execute("""INSERT INTO push_subscriptions (endpoint, subscription_json) VALUES (?, ?)
@@ -302,6 +302,6 @@ def save_push_subscription(subscription):
             (subscription["endpoint"], json.dumps(subscription)))
 
 
-def delete_push_subscription(endpoint):
+def delete_push_subscription(user_id, endpoint):
     with connect() as connection:
         return connection.execute("DELETE FROM push_subscriptions WHERE endpoint = ?", (endpoint,)).rowcount

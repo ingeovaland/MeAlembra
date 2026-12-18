@@ -12,50 +12,148 @@ const cancelFormButton = document.getElementById("cancel-form-button");
 const todayDate = document.getElementById("today-date");
 
 
-// 7. CONFIGURAÇÃO DA API (guarda o endereco do backend)
+// Supabase Auth manages individual accounts and refreshes the browser session.
 const isLocalFrontend = ["localhost", "127.0.0.1"].includes(window.location.hostname)
     && window.location.port !== "8000";
 const API_URL = isLocalFrontend ? "http://127.0.0.1:8000" : window.location.origin;
-let tokenRequest = null;
+const authScreen = document.getElementById("auth-screen");
+const appContainer = document.getElementById("app-container");
+const authForm = document.getElementById("auth-form");
+const authModeToggle = document.getElementById("auth-mode-toggle");
+const authSubmit = document.getElementById("auth-submit");
+const authMessage = document.getElementById("auth-message");
+const authIntro = document.getElementById("auth-intro");
+const accountControls = document.getElementById("account-controls");
+const accountEmail = document.getElementById("account-email");
+const signOutButton = document.getElementById("sign-out-button");
+let authClient = null;
+let localMode = false;
+let authMode = "signin";
+let activeSessionUserId = null;
 
 async function apiFetch(url, options = {}) {
-    let token = localStorage.getItem("mealembraApiToken");
+    if (localMode) return fetch(url, options);
+    if (!authClient) return new Response(JSON.stringify({ detail: "Auth not initialized" }), { status: 503 });
+    let { data: { session } } = await authClient.auth.getSession();
+    if (!session) return new Response(JSON.stringify({ detail: "Please sign in" }), { status: 401 });
     const send = (accessToken) => fetch(url, {
         ...options,
-        headers: {
-            ...(options.headers || {}),
-            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
-        }
+        headers: { ...(options.headers || {}), Authorization: `Bearer ${accessToken}` }
     });
-
-    let response = await send(token);
+    let response = await send(session.access_token);
     if (response.status !== 401) return response;
-
-    if (!tokenRequest) {
-        tokenRequest = (async () => {
-            const password = window.prompt("Introduza a palavra-passe de acesso ao MeAlembra:");
-            if (!password) return null;
-            const login = await fetch(`${API_URL}/auth/token`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ password })
-            });
-            if (!login.ok) {
-                localStorage.removeItem("mealembraApiToken");
-                showToast("Palavra-passe incorreta. Tente novamente.", "error");
-                return null;
-            }
-            return (await login.json()).access_token;
-        })();
+    const refreshed = await authClient.auth.refreshSession();
+    session = refreshed.data.session;
+    if (!session) {
+        await authClient.auth.signOut();
+        return response;
     }
-    token = await tokenRequest;
-    tokenRequest = null;
-    if (!token) return response;
-    localStorage.setItem("mealembraApiToken", token);
-    response = await send(token);
-    return response;
+    return send(session.access_token);
 }
 
+function showAuthMessage(message, type = "info") {
+    authMessage.textContent = message;
+    authMessage.dataset.type = type;
+}
+
+function setAuthMode(mode) {
+    authMode = mode;
+    const creating = mode === "signup";
+    authSubmit.textContent = creating ? "Criar conta" : "Entrar";
+    authModeToggle.textContent = creating ? "Já tenho conta" : "Criar conta";
+    authIntro.textContent = creating
+        ? "Crie a sua conta para guardar os seus próprios lembretes."
+        : "Entre na sua conta para ver os seus lembretes.";
+    document.getElementById("auth-password").autocomplete = creating ? "new-password" : "current-password";
+    showAuthMessage("");
+}
+
+async function showSignedInApp(session) {
+    authScreen.classList.add("hidden");
+    appContainer.classList.remove("hidden");
+    accountControls.classList.remove("hidden");
+    accountEmail.textContent = session.user.email || "Conta MeAlembra";
+    if (activeSessionUserId !== session.user.id) {
+        activeSessionUserId = session.user.id;
+        await loadTasks();
+        await checkNotificationEvents();
+    }
+}
+
+function showSignedOutApp() {
+    activeSessionUserId = null;
+    appContainer.classList.add("hidden");
+    accountControls.classList.add("hidden");
+    authScreen.classList.remove("hidden");
+}
+
+authModeToggle.addEventListener("click", () => setAuthMode(authMode === "signin" ? "signup" : "signin"));
+authForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!authClient) return showAuthMessage("A autenticação ainda não está disponível. Tente novamente.", "error");
+    authSubmit.disabled = true;
+    showAuthMessage(authMode === "signup" ? "A criar a conta…" : "A iniciar sessão…");
+    const email = document.getElementById("auth-email").value.trim();
+    const password = document.getElementById("auth-password").value;
+    try {
+        if (authMode === "signup") {
+            const { data, error } = await authClient.auth.signUp({ email, password });
+            if (error) throw error;
+            if (!data.session) {
+                showAuthMessage("Conta criada. Confirme o endereço no email e depois inicie sessão.", "success");
+            } else {
+                showAuthMessage("Conta criada com sucesso.", "success");
+            }
+        } else {
+            const { error } = await authClient.auth.signInWithPassword({ email, password });
+            if (error) throw error;
+        }
+    } catch (error) {
+        showAuthMessage(error.message || "Não foi possível autenticar.", "error");
+    } finally {
+        authSubmit.disabled = false;
+    }
+});
+
+signOutButton.addEventListener("click", async () => {
+    try {
+        const registration = await navigator.serviceWorker?.ready;
+        const subscription = await registration?.pushManager?.getSubscription();
+        if (subscription) {
+            await apiFetch(`${API_URL}/push/subscribe`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify(subscription.toJSON()) });
+            await subscription.unsubscribe();
+        }
+    } catch (error) { console.warn("Could not remove push subscription before sign-out", error); }
+    if (authClient) await authClient.auth.signOut();
+});
+
+async function initializeAuth() {
+    try {
+        const configResponse = await fetch(`${API_URL}/auth/config`);
+        const config = await configResponse.json();
+        if (config.local_development) {
+            localMode = true;
+            activeSessionUserId = "local";
+            authScreen.classList.add("hidden");
+            appContainer.classList.remove("hidden");
+            await loadTasks();
+            await checkNotificationEvents();
+            return;
+        }
+        if (!configResponse.ok || !config.supabase_url || !config.publishable_key) throw new Error("Supabase Auth não está configurado neste servidor.");
+        const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2");
+        authClient = createClient(config.supabase_url, config.publishable_key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+        authClient.auth.onAuthStateChange((_event, session) => {
+            setTimeout(() => session ? showSignedInApp(session) : showSignedOutApp(), 0);
+        });
+        const { data: { session } } = await authClient.auth.getSession();
+        if (session) await showSignedInApp(session);
+        else showSignedOutApp();
+    } catch (error) {
+        showSignedOutApp();
+        showAuthMessage(error.message || "Não foi possível ligar à autenticação.", "error");
+    }
+}
 
 // CARREGAR TAREFAS DA API
 // CARREGAR E APRESENTAR TAREFAS
@@ -632,8 +730,8 @@ function showToast(message, type = "success") {
 
 
 
-// Carregar as tarefas quando a aplicação abrir
-loadTasks();
+// Initialize Supabase Auth before loading any account data.
+initializeAuth();
 
 // Ativar Web Push no dispositivo. No iPhone, a app tem de estar instalada no ecrã principal.
 const notificationButton = document.querySelector(".notification-button");
@@ -713,7 +811,7 @@ async function showSystemNotification(title, body) {
 }
 
 async function checkNotificationEvents() {
-    if (checkingNotifications) return;
+    if (!activeSessionUserId || checkingNotifications) return;
     checkingNotifications = true;
     try {
         const response = await apiFetch(`${API_URL}/notification-events/consume`, { method: "POST" });

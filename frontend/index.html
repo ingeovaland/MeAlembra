@@ -28,7 +28,21 @@
 <body>
 
     <div id="toast-container" class="toast-container"></div>
-    <div class="app-container">
+    <section id="auth-screen" class="auth-screen" aria-live="polite">
+        <form id="auth-form" class="auth-card">
+            <div class="brand-icon auth-brand-icon"><span>♡</span><i class="calendar-symbol">▦</i></div>
+            <h1>MeAlembra</h1>
+            <p id="auth-intro">Entre na sua conta para ver os seus lembretes.</p>
+            <label for="auth-email">Email</label>
+            <input id="auth-email" type="email" autocomplete="email" required maxlength="254">
+            <label for="auth-password">Palavra-passe</label>
+            <input id="auth-password" type="password" autocomplete="current-password" minlength="8" required>
+            <button id="auth-submit" type="submit">Entrar</button>
+            <button id="auth-mode-toggle" type="button" class="auth-secondary">Criar conta</button>
+            <p id="auth-message" class="auth-message" role="status"></p>
+        </form>
+    </section>
+    <div class="app-container hidden" id="app-container">
 
         <!-- CABEÇALHO -->
         
@@ -50,6 +64,11 @@
 
 
     <div class="header-actions">
+
+        <div id="account-controls" class="account-controls hidden">
+            <span id="account-email"></span>
+            <button id="sign-out-button" type="button" class="auth-secondary">Sair</button>
+        </div>
 
         <button class="icon-button notification-button"
                 aria-label="Notificações"
@@ -265,7 +284,7 @@
 
     </div>
 
-    <script src="app.js"></script>
+    <script type="module" src="app.js"></script>
 
 </body>
 </html>

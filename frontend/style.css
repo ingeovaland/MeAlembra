@@ -433,6 +433,90 @@ button {
     display: none;
 }
 
+.auth-screen {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+}
+
+.auth-card {
+    width: min(100%, 430px);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 34px;
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, .08);
+}
+
+.auth-brand-icon {
+    margin-bottom: 4px;
+}
+
+.auth-card h1 {
+    font-family: 'Dancing Script', cursive;
+    font-size: 42px;
+}
+
+.auth-card > p:not(.auth-message) {
+    margin-bottom: 8px;
+    color: var(--text-light);
+}
+
+.auth-card label {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.auth-card input {
+    width: 100%;
+    min-height: 46px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--background);
+    color: var(--text);
+}
+
+.auth-card button {
+    min-height: 46px;
+    padding: 10px 16px;
+    border-radius: 12px;
+    background: var(--primary);
+    color: white;
+    font-weight: 700;
+}
+
+.auth-card .auth-secondary {
+    background: transparent;
+    color: var(--text);
+}
+
+.auth-message {
+    min-height: 20px;
+    color: var(--text-light);
+    font-size: 14px;
+}
+
+.account-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--text-light);
+    font-size: 13px;
+}
+
+.account-controls .auth-secondary {
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+}
+
 .empty-message {
     text-align: center;
     color: var(--text-light);

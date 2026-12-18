@@ -1,51 +1,34 @@
 # MeAlembra
 
-Aplicação web pessoal para tarefas, notas e lembretes. A API é FastAPI; localmente usa SQLite. Em produção usa PostgreSQL no Supabase, com Web Push enviado por uma Supabase Edge Function agendada.
+Aplicação web para tarefas e lembretes. Em produção usa FastAPI, PostgreSQL no Supabase, contas individuais pelo Supabase Auth e Web Push enviado por uma Edge Function.
 
 ## Desenvolvimento local
 
-Abra dois terminais PowerShell na pasta do projeto.
+    cd backend
+    python -m venv .venv
+    .\.venv\Scripts\Activate.ps1
+    pip install -r requirements.txt
+    python -m uvicorn main:app --reload
 
-### API
-
-```powershell
-cd backend
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python -m uvicorn main:app --reload
-```
-
-A API e a interface ficam em `http://127.0.0.1:8000`; documentação em `/docs` e estado em `/health`.
-
-### Desenvolvimento da interface separado (opcional)
-
-```powershell
-cd frontend
-python -m http.server 5500
-```
-
-Abra `http://127.0.0.1:5500`. O uso local suporta lembretes enquanto a aplicação está aberta. Web Push de produção requer HTTPS, Supabase PostgreSQL, VAPID e a Edge Function configurada.
+A API e a interface ficam em http://127.0.0.1:8000; documentação em /docs e estado em /health. Sem Supabase Auth configurado, o modo local usa uma identidade de desenvolvimento única; não é multiutilizador.
 
 ## Produção
 
-O caminho de produção usa:
+O caminho de produção usa PostgreSQL, Vault, Cron e Edge Functions do Supabase, além de um serviço Docker HTTPS no Render. O Blueprint gratuito está em render.yaml; o serviço pode adormecer depois de 15 minutos sem tráfego.
 
-- PostgreSQL, Vault, Cron e Edge Function do Supabase.
-- Um serviço Docker com HTTPS para a API FastAPI e a interface. O Supabase não hospeda diretamente o servidor Python.
-- O deploy gratuito está preparado como Blueprint do Render em `render.yaml`; o serviço adormece após 15 minutos sem tráfego e pode demorar cerca de um minuto a arrancar novamente.
-- PWA instalado no ecrã principal do iPhone; não é uma aplicação publicada na App Store.
+Siga supabase/README.md. A base inicial está em supabase/migrations/001_initial_schema.sql; para contas e isolamento de dados, execute também supabase/migrations/002_user_accounts.sql.
 
-Siga o guia completo em [`supabase/README.md`](supabase/README.md). O esquema SQL está em [`supabase/migrations/001_initial_schema.sql`](supabase/migrations/001_initial_schema.sql), e a função de envio está em [`supabase/functions/send-due-push/index.ts`](supabase/functions/send-due-push/index.ts).
+Configure no Render:
 
-Variáveis essenciais do serviço FastAPI:
+- DATABASE_URL: URL privada PostgreSQL do Supabase com SSL.
+- MEALEMBRA_ENV=production.
+- MEALEMBRA_VAPID_PUBLIC_KEY: chave pública Web Push.
+- SUPABASE_URL e SUPABASE_PUBLISHABLE_KEY: configuração pública do projeto Auth.
 
-- `DATABASE_URL`: conexão PostgreSQL privada do Supabase, com SSL.
-- `MEALEMBRA_ENV=production`.
-- `MEALEMBRA_API_TOKEN`: palavra-passe exclusiva e longa para aceder à API.
-- `MEALEMBRA_VAPID_PUBLIC_KEY`: chave pública Web Push.
-- `FRONTEND_ORIGINS`: necessário apenas se frontend e API tiverem domínios diferentes.
+A API valida cada token no Supabase Auth e associa cada operação ao ID da conta. As tabelas filtram por user_id; políticas RLS também isolam as contas no Data API. A chave publishable pode estar no cliente; chaves secretas, DATABASE_URL e VAPID privado nunca devem ir para o frontend ou Git.
 
-Não coloque `DATABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, a chave privada VAPID ou `MEALEMBRA_API_TOKEN` no frontend ou no Git. A base SQLite local é ignorada pelo Git e não é copiada automaticamente para o Supabase.
+A aplicação cria conta por email e palavra-passe. Se a confirmação por email estiver ativa, confirme o email antes do primeiro login. Em Authentication > URL Configuration, defina o domínio HTTPS do Render como Site URL e inclua-o na lista de URLs de redirecionamento.
 
-No iPhone, use Safari em iOS/iPadOS 16.4 ou posterior, abra o endereço HTTPS, escolha **Partilhar > Adicionar ao ecrã principal**, abra a aplicação instalada e toque no sino para autorizar o push.
+Os registos antigos sem user_id ficam inacessíveis às novas contas; atribua-os manualmente à conta correta antes de usar esses dados, se existirem. A base SQLite local não é copiada automaticamente.
+
+No iPhone, use Safari em iOS/iPadOS 16.4 ou posterior, escolha Partilhar > Adicionar ao ecrã principal, abra a app instalada, crie conta/inicie sessão e toque no sino para permitir o push.

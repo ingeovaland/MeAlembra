@@ -1,8 +1,8 @@
 from contextlib import asynccontextmanager
 from typing import Literal
 import os
-import secrets
 from pathlib import Path
+import httpx
 if os.getenv("DATABASE_URL"):
     from postgres_database import (
         init_db, get_all_notes, create_note, update_note, delete_note,
@@ -34,7 +34,7 @@ else:
         save_push_subscription, delete_push_subscription,
     )
 from datetime import datetime
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -53,8 +53,9 @@ def local_datetime(value: datetime) -> datetime:
 # Criar a app
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if os.getenv("MEALEMBRA_ENV", "development").lower() == "production" and not os.getenv("MEALEMBRA_API_TOKEN"):
-        raise RuntimeError("MEALEMBRA_API_TOKEN must be set in production")
+    if os.getenv("MEALEMBRA_ENV", "development").lower() == "production":
+        if not os.getenv("SUPABASE_URL") or not os.getenv("SUPABASE_PUBLISHABLE_KEY"):
+            raise RuntimeError("SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY must be set in production")
     init_db()
     # Supabase Cron sends production Web Push independently of this API process.
     if not os.getenv("DATABASE_URL"):
@@ -80,23 +81,39 @@ app.add_middleware(
 
 
 @app.middleware("http")
-async def require_api_token(request: Request, call_next):
-    token = os.getenv("MEALEMBRA_API_TOKEN")
+async def require_supabase_user(request: Request, call_next):
     public_paths = {
         "/", "/index.html", "/app.js", "/style.css", "/manifest.webmanifest",
-        "/service-worker.js", "/assets/app-icon.svg", "/health", "/auth/token", "/push/public-key",
+        "/service-worker.js", "/assets/app-icon.svg", "/health", "/auth/config", "/push/public-key",
     }
     is_public_asset = request.url.path.startswith("/assets/")
-    if token and request.method != "OPTIONS" and request.url.path not in public_paths and not is_public_asset:
+    if request.method != "OPTIONS" and request.url.path not in public_paths and not is_public_asset:
         auth_header = request.headers.get("authorization", "")
-        supplied = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
-        if not secrets.compare_digest(supplied, token):
-            return JSONResponse(
-                status_code=401,
-                content={"detail": "Autenticação necessária"},
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+        access_token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+        supabase_url = os.getenv("SUPABASE_URL", "").rstrip("/")
+        publishable_key = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
+        if not supabase_url or not publishable_key:
+            if os.getenv("MEALEMBRA_ENV", "development").lower() == "production":
+                return JSONResponse(status_code=503, content={"detail": "Supabase Auth is not configured"})
+            request.state.user_id = "local"
+        elif not access_token:
+            return JSONResponse(status_code=401, content={"detail": "Authentication required"}, headers={"WWW-Authenticate": "Bearer"})
+        else:
+            try:
+                async with httpx.AsyncClient(timeout=8) as client:
+                    response = await client.get(f"{supabase_url}/auth/v1/user", headers={"apikey": publishable_key, "Authorization": f"Bearer {access_token}"})
+                if response.status_code != 200:
+                    return JSONResponse(status_code=401, content={"detail": "Session expired. Please sign in again."}, headers={"WWW-Authenticate": "Bearer"})
+                request.state.user_id = response.json()["id"]
+            except (httpx.HTTPError, ValueError, KeyError):
+                return JSONResponse(status_code=503, content={"detail": "Could not validate Supabase session"})
     return await call_next(request)
+
+def authenticated_user_id(request: Request) -> str:
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return user_id
 
 #---------------------------------------------------- S2
 # CLASSES DA APP 
@@ -129,10 +146,6 @@ class NotificationStatus(BaseModel):
     is_active: bool
 
 
-class TokenRequest(BaseModel):
-    password: str = Field(min_length=1, max_length=256)
-
-
 class PushSubscriptionRequest(BaseModel):
     endpoint: str = Field(min_length=1, max_length=2048)
     keys: dict[str, str]
@@ -162,41 +175,40 @@ def get_push_public_key():
 
 
 @app.post("/push/subscribe")
-def subscribe_push(subscription: PushSubscriptionRequest):
+def subscribe_push(subscription: PushSubscriptionRequest, user_id: str = Depends(authenticated_user_id)):
     if not os.getenv("DATABASE_URL"):
         raise HTTPException(status_code=503, detail="Inscrições push em produção requerem Supabase PostgreSQL")
     if not subscription.keys.get("p256dh") or not subscription.keys.get("auth"):
         raise HTTPException(status_code=422, detail="Inscrição Web Push inválida")
-    save_push_subscription(subscription.model_dump())
+    save_push_subscription(user_id, subscription.model_dump())
     return {"status": "subscribed"}
 
 
 @app.delete("/push/subscribe")
-def unsubscribe_push(subscription: PushSubscriptionRequest):
+def unsubscribe_push(subscription: PushSubscriptionRequest, user_id: str = Depends(authenticated_user_id)):
     if not os.getenv("DATABASE_URL"):
         raise HTTPException(status_code=503, detail="Inscrições push em produção requerem Supabase PostgreSQL")
-    delete_push_subscription(subscription.endpoint)
+    delete_push_subscription(user_id, subscription.endpoint)
     return {"status": "unsubscribed"}
 
 
-@app.post("/auth/token")
-def create_access_token(request: TokenRequest):
-    expected = os.getenv("MEALEMBRA_API_TOKEN")
-    if not expected:
-        raise HTTPException(status_code=503, detail="A autenticação não está configurada")
-    if not secrets.compare_digest(request.password, expected):
-        raise HTTPException(status_code=401, detail="Palavra-passe incorreta")
-    return {"access_token": expected, "token_type": "bearer"}
+@app.get("/auth/config")
+def auth_config():
+    supabase_url = os.getenv("SUPABASE_URL", "")
+    publishable_key = os.getenv("SUPABASE_PUBLISHABLE_KEY", "")
+    local_development = os.getenv("MEALEMBRA_ENV", "development").lower() != "production" and not (supabase_url and publishable_key)
+    return {"supabase_url": supabase_url, "publishable_key": publishable_key, "local_development": local_development}
+
 
 @app.get("/notes")
-def get_notes():
-    return get_all_notes()
+def get_notes(user_id: str = Depends(authenticated_user_id)):
+    return get_all_notes(user_id)
 
 
 @app.get("/reminders/{reminder_id}/notifications")
-def get_reminder_notifications(reminder_id: int):
+def get_reminder_notifications(reminder_id: int, user_id: str = Depends(authenticated_user_id)):
 
-    notifications = get_notifications_by_reminder(reminder_id)
+    notifications = get_notifications_by_reminder(user_id, reminder_id)
 
     if notifications is None:
         raise HTTPException(
@@ -208,27 +220,28 @@ def get_reminder_notifications(reminder_id: int):
 
 
 @app.get("/reminders")
-def get_reminders():
-    return get_all_reminders()
+def get_reminders(user_id: str = Depends(authenticated_user_id)):
+    return get_all_reminders(user_id)
 
 
 @app.post("/notification-events/consume")
-def consume_due_notification_events():
-    return consume_notification_events()
+def consume_due_notification_events(user_id: str = Depends(authenticated_user_id)):
+    return consume_notification_events(user_id)
 
 
 # POST
 # rota para criar uma nota nova 
 @app.post("/notes")
-def create_new_note(note: Note):
-    return create_note(note.title, note.content)
+def create_new_note(note: Note, user_id: str = Depends(authenticated_user_id)):
+    return create_note(user_id, note.title, note.content)
 
 
 @app.post("/reminders")
-def create_new_reminder(reminder: Reminder):
+def create_new_reminder(reminder: Reminder, user_id: str = Depends(authenticated_user_id)):
 
     # 1. Criar o lembrete
     reminder_id = create_reminder(
+        user_id,
         reminder.title,
         reminder.description,
         local_datetime(reminder.reminder_datetime).isoformat(),
@@ -240,6 +253,7 @@ def create_new_reminder(reminder: Reminder):
 
     # 2. Criar automaticamente a configuração de notificação
     notification_id = create_notification(
+        user_id,
         reminder_id,
         notification_type="interval",
         interval_minutes=15,
@@ -267,10 +281,11 @@ def create_new_reminder(reminder: Reminder):
 @app.post("/reminders/{reminder_id}/notifications")
 def add_notification(
     reminder_id: int,
-    notification: Notification
+    notification: Notification,
+    user_id: str = Depends(authenticated_user_id),
 ):
     # Verificar se o lembrete existe
-    reminder = get_reminder_by_id(reminder_id)
+    reminder = get_reminder_by_id(user_id, reminder_id)
 
     if reminder is None:
         raise HTTPException(
@@ -314,6 +329,7 @@ def add_notification(
 
     # Criar notificação
     notification_id = create_notification(
+        user_id,
         reminder_id,
         notification_type=notification.notification_type,
         interval_minutes=notification.interval_minutes or 15,
@@ -332,9 +348,10 @@ def add_notification(
 # PUT 
 # essa rota faz a att das anotacoes que ja existem
 @app.put("/notes/{note_id}")
-def update_existing_note(note_id: int, updated_note: Note):
+def update_existing_note(note_id: int, updated_note: Note, user_id: str = Depends(authenticated_user_id)):
 
     rows_updated = update_note(
+        user_id,
         note_id,
         updated_note.title,
         updated_note.content
@@ -354,10 +371,12 @@ def update_existing_note(note_id: int, updated_note: Note):
 @app.put("/reminders/{reminder_id}")
 def update_existing_reminder(
     reminder_id: int,
-    updated_reminder: Reminder
+    updated_reminder: Reminder,
+    user_id: str = Depends(authenticated_user_id),
 ):
 
     rows_updated = update_reminder(
+        user_id,
         reminder_id,
         updated_reminder.title,
         updated_reminder.description,
@@ -382,9 +401,9 @@ def update_existing_reminder(
 # DELETE
 
 @app.delete("/notes/{note_id}")
-def delete_existing_note(note_id: int):
+def delete_existing_note(note_id: int, user_id: str = Depends(authenticated_user_id)):
 
-    rows_deleted = delete_note(note_id)
+    rows_deleted = delete_note(user_id, note_id)
 
     if rows_deleted == 0:
         raise HTTPException(status_code=404, detail="Xiiii, não encontramos isso ai não")
@@ -395,9 +414,9 @@ def delete_existing_note(note_id: int):
         "id": note_id
     }
 @app.delete("/reminders/{reminder_id}")
-def delete_existing_reminder(reminder_id: int):
+def delete_existing_reminder(reminder_id: int, user_id: str = Depends(authenticated_user_id)):
 
-    rows_deleted = delete_reminder(reminder_id)
+    rows_deleted = delete_reminder(user_id, reminder_id)
 
     if rows_deleted == 0:
         raise HTTPException(
@@ -411,9 +430,9 @@ def delete_existing_reminder(reminder_id: int):
     }
 
 @app.delete("/notifications/{notification_id}")
-def delete_existing_notification(notification_id: int):
+def delete_existing_notification(notification_id: int, user_id: str = Depends(authenticated_user_id)):
 
-    rows_deleted = delete_notification(notification_id)
+    rows_deleted = delete_notification(user_id, notification_id)
 
     if rows_deleted == 0:
         raise HTTPException(
@@ -431,10 +450,12 @@ def delete_existing_notification(notification_id: int):
 @app.patch("/reminders/{reminder_id}/reschedule")
 def reschedule_existing_reminder(
     reminder_id: int,
-    reschedule_data: RescheduleReminder
+    reschedule_data: RescheduleReminder,
+    user_id: str = Depends(authenticated_user_id),
 ):
 
     rows_updated = reschedule_reminder(
+        user_id,
         reminder_id,
         local_datetime(reschedule_data.new_datetime).isoformat()
     )
@@ -456,9 +477,9 @@ def reschedule_existing_reminder(
 
 
 @app.patch("/reminders/{reminder_id}/complete")
-def complete_existing_reminder(reminder_id: int):
+def complete_existing_reminder(reminder_id: int, user_id: str = Depends(authenticated_user_id)):
 
-    rows_updated = complete_reminder(reminder_id)
+    rows_updated = complete_reminder(user_id, reminder_id)
 
     if rows_updated == 0:
         raise HTTPException(
@@ -466,7 +487,7 @@ def complete_existing_reminder(reminder_id: int):
             detail="Menina, não encontrei o lembrete!"
         )
 
-    reminder = get_reminder_by_id(reminder_id)
+    reminder = get_reminder_by_id(user_id, reminder_id)
     return {
         "message": "Lembrete completadooooo uhuulll!",
         "id": reminder_id,
@@ -480,10 +501,12 @@ def complete_existing_reminder(reminder_id: int):
 @app.patch("/notifications/{notification_id}")
 def update_notification_status(
     notification_id: int,
-    notification_status: NotificationStatus
+    notification_status: NotificationStatus,
+    user_id: str = Depends(authenticated_user_id),
 ):
 
     rows_updated = toggle_notification(
+        user_id,
         notification_id,
         int(notification_status.is_active)
     )
