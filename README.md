@@ -1,5 +1,3 @@
-<img width="471" height="1024" alt="WhatsApp Image 2026-12-18 at 15 23 47" src="https://github.com/user-attachments/assets/56b7b394-39e1-4798-9bcd-a59f72e71a1d" />
-<img width="471" height="1024" alt="WhatsApp Image 2026-12-18 at 15 23 49" src="https://github.com/user-attachments/assets/a0f3e118-fbe5-476b-9dc1-266ac139cc04" />
 # MeAlembra
 
 Aplicação web para tarefas e lembretes. Em produção usa FastAPI, PostgreSQL no Supabase, contas individuais pelo Supabase Auth e Web Push enviado por uma Edge Function.
@@ -34,3 +32,7 @@ A aplicação cria conta por email e palavra-passe. Se a confirmação por email
 Os registos antigos sem user_id ficam inacessíveis às novas contas; atribua-os manualmente à conta correta antes de usar esses dados, se existirem. A base SQLite local não é copiada automaticamente.
 
 No iPhone, use Safari em iOS/iPadOS 16.4 ou posterior, escolha Partilhar > Adicionar ao ecrã principal, abra a app instalada, crie conta/inicie sessão e toque no sino para permitir o push.
+
+<img width="471" height="1024" alt="WhatsApp Image 2026-12-18 at 15 23 47" src="https://github.com/user-attachments/assets/56b7b394-39e1-4798-9bcd-a59f72e71a1d" />
+<img width="471" height="1024" alt="WhatsApp Image 2026-12-18 at 15 23 49" src="https://github.com/user-attachments/assets/a0f3e118-fbe5-476b-9dc1-266ac139cc04" />
+
