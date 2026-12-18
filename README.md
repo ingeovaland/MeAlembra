@@ -1,3 +1,5 @@
+<img width="471" height="1024" alt="WhatsApp Image 2026-12-18 at 15 23 47" src="https://github.com/user-attachments/assets/56b7b394-39e1-4798-9bcd-a59f72e71a1d" />
+<img width="471" height="1024" alt="WhatsApp Image 2026-12-18 at 15 23 49" src="https://github.com/user-attachments/assets/a0f3e118-fbe5-476b-9dc1-266ac139cc04" />
 # MeAlembra
 
 Aplicação web para tarefas e lembretes. Em produção usa FastAPI, PostgreSQL no Supabase, contas individuais pelo Supabase Auth e Web Push enviado por uma Edge Function.
