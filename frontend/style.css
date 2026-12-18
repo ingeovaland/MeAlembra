@@ -433,6 +433,11 @@ button {
     display: none;
 }
 
+/* Never expose the reminders page until Supabase has restored an account session. */
+body.auth-locked #app-container {
+    display: none !important;
+}
+
 .auth-screen {
     min-height: 100vh;
     display: grid;

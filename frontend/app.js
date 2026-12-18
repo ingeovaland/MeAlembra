@@ -69,6 +69,9 @@ function setAuthMode(mode) {
 }
 
 async function showSignedInApp(session) {
+    document.body.classList.remove("auth-locked");
+    appContainer.setAttribute("aria-hidden", "false");
+    authScreen.setAttribute("aria-hidden", "true");
     authScreen.classList.add("hidden");
     appContainer.classList.remove("hidden");
     accountControls.classList.remove("hidden");
@@ -81,6 +84,9 @@ async function showSignedInApp(session) {
 }
 
 function showSignedOutApp() {
+    document.body.classList.add("auth-locked");
+    appContainer.setAttribute("aria-hidden", "true");
+    authScreen.setAttribute("aria-hidden", "false");
     activeSessionUserId = null;
     appContainer.classList.add("hidden");
     accountControls.classList.add("hidden");
@@ -134,6 +140,8 @@ async function initializeAuth() {
         if (config.local_development) {
             localMode = true;
             activeSessionUserId = "local";
+            document.body.classList.remove("auth-locked");
+            appContainer.setAttribute("aria-hidden", "false");
             authScreen.classList.add("hidden");
             appContainer.classList.remove("hidden");
             await loadTasks();
